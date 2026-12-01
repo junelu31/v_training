@@ -144,6 +144,8 @@ async function enterApp(user){
   }
   init();el('accountEmail').textContent=account.email;
   el('authScreen').hidden=true;el('appShell').hidden=false;
+  // Show Tap to start before any microphone request. iOS will not grant the mic
+  // from this sign-in return, and a hung request must not cover the coach.
   if (pendingDriveStart) { showView('drive'); requestDriveAutostart(); }
   el('importLocal').hidden=!localStorage.getItem(STORAGE_KEY);
   syncMessage(dirty?'Saving…':'Saved to your account');
