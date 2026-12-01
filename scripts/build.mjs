@@ -13,5 +13,6 @@ await build({
 });
 await cp('assets', 'dist/assets', { recursive: true });
 // Pre-rendered Drive coach voice clips (see scripts/voice-lines.mjs).
+// aurora-unbaked.json stays in the repo as a bake queue. It is not a site asset.
 await cp('public/voice', 'dist/voice', { recursive: true });
 console.log('Built public assets and browser analysis bundle in dist/');

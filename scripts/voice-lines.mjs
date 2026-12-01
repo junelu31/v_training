@@ -4,18 +4,58 @@
 // --manifest writes drive-voice-clips.js from the clips that exist.
 import { existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
-import { COACH_VOICE, PRACTICE_VOICE, clipFile, fixedVoiceLines, fragmentKey, fragmentLines, voiceKey } from '../drive-voice.js';
+import { FEEDBACK_LINES, IMPROVED_LINES, TECHNIQUE_LINES, fillWord } from '../drive-cues.js';
+import { drillWords } from '../drive-coach.js';
+import { COACH_VOICE, PRACTICE_VOICE, clipFile, fixedVoiceLines, fragmentKey, fragmentLines, fragmentWords, voiceKey } from '../drive-voice.js';
 
 globalThis.window = {};
 await import('../course.js');
 const content = globalThis.window.COURSE_CONTENT;
 const ids = new Set(content.drives.flatMap(drive => drive.lines));
 const phrases = content.drills.filter(drill => ids.has(drill.id)).map(drill => drill.phrase).filter(Boolean);
-function linesFor(voice) {
-  return [
-    ...fixedVoiceLines(phrases, voice).map(text => ({ text, key: voiceKey(text), file: clipFile(text, voice) })),
-    ...fragmentLines(phrases).map(text => ({ text, key: fragmentKey(text), file: clipFile(fragmentKey(text), voice), fragment: true }))
+const allPhrases = content.drills.map(drill => drill.phrase).filter(Boolean);
+
+function drillWordList(lines) {
+  const words = [];
+  const seen = new Set();
+  for (const line of lines) {
+    for (const word of drillWords(line)) {
+      const key = fragmentWords(word).join(' ');
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      words.push(word);
+    }
+  }
+  return words;
+}
+
+/** Whole {word} lines. A baked sentence is one clip; stitching is only the fallback. */
+function expandedCoachLines(lines) {
+  const words = drillWordList(lines);
+  const templates = [
+    ...IMPROVED_LINES,
+    ...Object.values(FEEDBACK_LINES).flat(),
+    ...Object.values(TECHNIQUE_LINES).flat()
   ];
+  const out = ['Listen.', 'Try it again with me.', 'Keep the end up.'];
+  for (const template of templates) {
+    if (!String(template).includes('{word}')) continue;
+    for (const word of words) out.push(fillWord(template, word));
+  }
+  return out;
+}
+
+function linesFor(voice) {
+  const lines = [
+    ...fixedVoiceLines(phrases, voice).map(text => ({ text, key: voiceKey(text), file: clipFile(text, voice) })),
+    ...fragmentLines(allPhrases).map(text => ({ text, key: fragmentKey(text), file: clipFile(fragmentKey(text), voice), fragment: true }))
+  ];
+  if (voice === COACH_VOICE) {
+    for (const text of expandedCoachLines(allPhrases)) {
+      lines.push({ text, key: voiceKey(text), file: clipFile(text, voice) });
+    }
+  }
+  return lines;
 }
 
 const voice = process.env.VOICE || COACH_VOICE;

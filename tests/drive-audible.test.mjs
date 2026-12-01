@@ -2,8 +2,8 @@ import { describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { synthesizeWords } from '../drive-dsp.js';
-import { createCoachSession, drillWords } from '../drive-coach.js';
-import { fragmentWords, voiceKey } from '../drive-voice.js';
+import { createCoachSession } from '../drive-coach.js';
+import { voiceKey } from '../drive-voice.js';
 import { VOICE_CLIPS } from '../drive-voice-clips.js';
 
 const courseHost = {};
@@ -182,30 +182,21 @@ function installAudio({ suspended = false } = {}) {
   return { started, fetched, elements, FakeAudioContext };
 }
 
-function missingSolo(content) {
-  const phrases = content.drills.map(drill => drill.phrase).filter(Boolean);
-  for (const line of phrases) {
-    const word = drillWords(line).find(item => !VOICE_CLIPS[`~${fragmentWords(item).join(' ')}`]);
-    if (word) return { phrase: line, word };
-  }
-  return null;
-}
-
 describe('audible Aurora feedback', { concurrency: false }, () => {
   test('a word with no solo clip and an unbaked coach line still play Aurora', async () => {
     const audio = installAudio();
     const ui = await import(`../drive-ui.js?audible-word=${Math.random()}`);
-    const found = missingSolo(content);
-    assert.ok(found, 'expected a drill word with no solo Aurora clip');
+    const phrase = content.drills.find(drill => VOICE_CLIPS[voiceKey(drill.phrase)])?.phrase;
+    assert.ok(phrase);
     ui.mountDriveCoach({
       getPlanned: () => 30,
       getRoutine: () => 'week-1',
-      getLines: () => [found.phrase],
+      getLines: () => [phrase],
       getGoal: () => goal,
       save() {}
     });
     document.getElementById('startCoach').onclick();
-    const played = await ui.playCoachText(found.word);
+    const played = await ui.playCoachText('zzzxword');
     assert.equal(played, true);
     assert.ok(audio.started.length >= 1);
     assert.ok(audio.fetched.some(url => url.startsWith('voice/') && !url.includes('af_bella')));
