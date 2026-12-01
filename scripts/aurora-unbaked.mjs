@@ -7,7 +7,8 @@ import { writeFile } from 'node:fs/promises';
 import { FEEDBACK_LINES, IMPROVED_LINES, PASS_NOTES, PRAISE_LINES, TECHNIQUE_LINES, fillWord } from '../drive-cues.js';
 import { drillWords } from '../drive-coach.js';
 import { SESSION_LINES } from '../drive-session.js';
-import { COACH_LINES, COACH_VOICE, LEAD_LINES, clipFile, fragmentWords, voiceKey } from '../drive-voice.js';
+import { existsSync } from 'node:fs';
+import { COACH_LINES, COACH_VOICE, LEAD_LINES, clipFile, fragmentWords, normalizeApostrophes, soloFragmentKey, voiceKey } from '../drive-voice.js';
 import { VOICE_CLIPS } from '../drive-voice-clips.js';
 
 globalThis.window = {};
@@ -17,10 +18,11 @@ const words = [];
 const seenWords = new Set();
 for (const drill of drills) {
   for (const word of drillWords(drill.phrase)) {
-    const key = fragmentWords(word).join(' ');
+    const spoken = normalizeApostrophes(word);
+    const key = fragmentWords(spoken).join(' ');
     if (!key || seenWords.has(key)) continue;
     seenWords.add(key);
-    words.push(word);
+    words.push(spoken);
   }
 }
 
@@ -50,15 +52,13 @@ const missing = [];
 const seen = new Set();
 function add(text, key) {
   const file = clipFile(key, COACH_VOICE);
-  if (!text || !key || seen.has(key) || VOICE_CLIPS[key]) return;
+  const baked = VOICE_CLIPS[key];
+  if (!text || !key || seen.has(key) || (baked && existsSync(`public/${baked}`))) return;
   seen.add(key);
   missing.push({ text, key, file });
 }
-for (const word of words) {
-  const key = `~${fragmentWords(word).join(' ')}`;
-  add(word, key);
-}
-for (const line of lines) add(String(line).trim(), voiceKey(line));
+for (const word of words) add(word, soloFragmentKey(word));
+for (const line of lines) add(normalizeApostrophes(String(line).trim()), voiceKey(normalizeApostrophes(line)));
 missing.sort((a, b) => a.key.localeCompare(b.key) || a.text.localeCompare(b.text));
 
 await writeFile('aurora-unbaked.json', `${JSON.stringify(missing, null, 2)}\n`);

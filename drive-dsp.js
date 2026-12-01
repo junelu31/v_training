@@ -410,7 +410,7 @@ export function voicedSummary(frames = []) {
   };
 }
 
-export function analyzePcm(samples, sampleRate = SAMPLE_RATE, { octave = false } = {}) {
+export function analyzePcm(samples, sampleRate = SAMPLE_RATE, { octave = false, formants = 'vowel' } = {}) {
   const filtered = precondition(samples, sampleRate);
   const rough = [];
   for (let start = 0; start + FRAME <= filtered.length; start += HOP) {
@@ -465,7 +465,10 @@ export function analyzePcm(samples, sampleRate = SAMPLE_RATE, { octave = false }
     }
     fry = Math.min(1, fry);
     const vowel = voiced && flatness < 0.4 && support > 2.4 && snr > 6;
-    const formants = vowel ? formantPeaks(buf, sampleRate) : { f1: NaN, f2: NaN, f3: NaN, vtl: NaN };
+    // Grading keeps formants on clear vowels. The live lane also measures a voiced frame
+    // that is a little noisier, or a short hop never gets an F2 and the trace sits still.
+    const measureFormants = formants === 'voiced' ? voiced : vowel;
+    const formantReading = measureFormants ? formantPeaks(buf, sampleRate) : { f1: NaN, f2: NaN, f3: NaN, vtl: NaN };
     if (voiced) previousHz = hz;
     frames.push({
       t: (start + FRAME / 2) / sampleRate,
@@ -476,11 +479,11 @@ export function analyzePcm(samples, sampleRate = SAMPLE_RATE, { octave = false }
       brightness: Number.isFinite(bright) ? bright : NaN,
       tilt: Number.isFinite(tilt) ? tilt : NaN,
       h1h2: Number.isFinite(h1h2) ? h1h2 : NaN,
-      f1: formants.f1,
-      f2: formants.f2,
-      f2Local: formants.f2Local,
-      f3: formants.f3,
-      vtl: formants.vtl,
+      f1: formantReading.f1,
+      f2: formantReading.f2,
+      f2Local: formantReading.f2Local,
+      f3: formantReading.f3,
+      vtl: formantReading.vtl,
       vowel,
       resonance: Number.isFinite(resonance) ? resonance : NaN,
       centroid: Number.isFinite(centroid) ? centroid : NaN,

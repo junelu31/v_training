@@ -10,8 +10,10 @@ import {
   pitchDeviation,
   readLiveHop,
   resonanceDeviation,
+  resonanceLaneY,
   smoothContour,
-  trimPitchLead
+  trimPitchLead,
+  weightThickness
 } from '../drive-pitch-lane.js';
 
 test('pitch deviation is green, amber, or red', () => {
@@ -95,7 +97,7 @@ test('the resonance label stays inside a short lane', () => {
   assert.ok(x + 52 <= 90);
 });
 
-test('a live formant hop waits for 60 ms and stays off the sample push', () => {
+test('a live formant hop waits for a full frame and stays off the sample push', () => {
   const canvas = {
     hidden: true,
     clientWidth: 320,
@@ -115,11 +117,65 @@ test('a live formant hop waits for 60 ms and stays off the sample push', () => {
   };
   const lane = createPitchLane(canvas);
   lane.setEnabled(true);
-  const made = synthesizeWords([{ text: 'ee', ms: 100, f0: 190, f1: 350, f2: 2100, seed: 8, gapMs: 0 }]);
+  const made = synthesizeWords([{ text: 'ee', ms: 180, f0: 190, f1: 350, f2: 2100, seed: 8, gapMs: 0 }]);
   lane.pushSamples(made.samples, 16000);
   assert.equal(lane.livePoints().length, 0);
-  assert.ok(lane.queuedSamples() >= 1280);
+  assert.ok(lane.queuedSamples() >= 2560);
   lane.drain(1000);
   assert.ok(lane.livePoints().some(point => point.f2 > 400));
   lane.stop();
 });
+
+test('ee and oo land in different places on the resonance lane', () => {
+  const lane = createPitchLane({
+    hidden: true,
+    clientWidth: 360,
+    clientHeight: 220,
+    width: 0,
+    height: 0,
+    getContext() { return null; }
+  });
+  lane.setEnabled(true);
+  const feed = (f2, ms) => {
+    const made = synthesizeWords([{ text: 'v', ms, f0: 180, f1: f2 > 1500 ? 320 : 300, f2, bw2: 80, seed: 3, gapMs: 0 }]);
+    const pcm = resample48(made.samples);
+    lane.pushSamples(pcm, 48000);
+    let guard = 0;
+    while (lane.queuedSamples() >= 2560 && guard < 6) {
+      lane.drain(ms + guard);
+      guard += 1;
+    }
+  };
+  feed(2300, 200);
+  const bright = lane.livePoints().filter(point => Number.isFinite(point.f2));
+  feed(900, 200);
+  const points = lane.livePoints().filter(point => Number.isFinite(point.f2));
+  assert.ok(bright.length >= 1, 'ee produced no F2');
+  assert.ok(points.length >= 2, 'oo produced no F2');
+  const ee = bright[bright.length - 1].f2;
+  const oo = points[points.length - 1].f2;
+  assert.ok(ee > 1600, `ee F2 ${ee}`);
+  assert.ok(oo < 1400, `oo F2 ${oo}`);
+  const height = 120;
+  const yEe = resonanceLaneY(ee, 0, height);
+  const yOo = resonanceLaneY(oo, 0, height);
+  assert.ok(yEe < yOo - height * 0.25, `ee y ${yEe} should sit well above oo y ${yOo}`);
+  const heavy = weightThickness(-12);
+  const light = weightThickness(6);
+  assert.ok(heavy > light);
+  assert.ok(points.some(point => Number.isFinite(point.h1h2)));
+  lane.stop();
+});
+
+function resample48(samples16) {
+  const out = new Float32Array(Math.round(samples16.length * 48000 / 16000));
+  for (let i = 0; i < out.length; i++) {
+    const at = i * 16000 / 48000;
+    const left = Math.floor(at);
+    const frac = at - left;
+    const a = samples16[left] || 0;
+    const b = samples16[Math.min(samples16.length - 1, left + 1)] || 0;
+    out[i] = a + (b - a) * frac;
+  }
+  return out;
+}

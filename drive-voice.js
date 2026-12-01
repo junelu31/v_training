@@ -113,14 +113,26 @@ export function speechHasClip(text, hasClip) {
   };
 }
 
+const APOSTROPHE = /[\u2018\u2019\u201A\u201B\u2032\u02BC]/g;
+
+/** Straight apostrophe, so I’m and I'm share one clip key. */
+export function normalizeApostrophes(text) {
+  return String(text || '').replace(APOSTROPHE, "'");
+}
+
 /** Words of a runtime part, without punctuation or quotes, as fragment keys use them. */
 export function fragmentWords(text) {
-  return String(text || '').toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[^a-z0-9']+/g, ' ')
+  return normalizeApostrophes(text).toLowerCase().replace(/[^a-z0-9']+/g, ' ')
     .split(' ').map(word => word.replace(/^'+|'+$/g, '')).filter(Boolean);
 }
 
 export function fragmentKey(text) {
   return `~${fragmentWords(text).join(' ')}`;
+}
+
+/** Solo drill-word key. Curly and straight apostrophes both become ~i'm / ~it's. */
+export function soloFragmentKey(word) {
+  return fragmentKey(normalizeApostrophes(word));
 }
 
 export const SUMMARY_FRAGMENTS = ['phrases', 'held', 'had a note', 'too noisy to coach'];

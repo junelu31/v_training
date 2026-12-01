@@ -4,7 +4,7 @@ import { readFileSync, statSync, existsSync } from 'node:fs';
 import { CUE_LIBRARY, FEEDBACK_LINES, IMPROVED_LINES, ISSUE_ORDER, fillWord, problemPhrase } from '../drive-cues.js';
 import { SESSION_LINES } from '../drive-session.js';
 import { createCoachSession, followUpLine, openingLine } from '../drive-coach.js';
-import { COACH_LINES, COACH_VOICE, COACH_VOICE_SPEED, PRACTICE_LEAD_LINES, PRACTICE_VOICE, clipFile, fixedVoiceLines, fragmentLines, fragmentWords, planSpeech, voiceKey } from '../drive-voice.js';
+import { COACH_LINES, COACH_VOICE, COACH_VOICE_SPEED, PRACTICE_LEAD_LINES, PRACTICE_VOICE, clipFile, fixedVoiceLines, fragmentKey, fragmentLines, fragmentWords, planSpeech, soloFragmentKey, voiceKey } from '../drive-voice.js';
 import { PRACTICE_CUE_LIBRARY } from '../drive-cues.js';
 import { PRACTICE_SESSION_LINES } from '../drive-session.js';
 import { PRACTICE_CLIPS, VOICE_CLIPS } from '../drive-voice-clips.js';
@@ -113,7 +113,18 @@ test('command replies play entirely from coach-voice clips', () => {
   }
 });
 
-test('clips are the one coach voice, and together stay under 16 MB', () => {
+test('curly apostrophes share the straight solo clip', () => {
+  assert.equal(soloFragmentKey('I’m'), "~i'm");
+  assert.equal(soloFragmentKey('It’s'), "~it's");
+  assert.equal(clipFile(soloFragmentKey('I’m')), 'voice/2907ed40.mp3');
+  assert.equal(clipFile(soloFragmentKey('It’s')), 'voice/ff263c5e.mp3');
+  assert.equal(fragmentKey("I'm"), soloFragmentKey('I’m'));
+  const build = readFileSync(new URL('../scripts/build.mjs', import.meta.url), 'utf8');
+  assert.equal(/cp\([^)]*aurora-unbaked/.test(build), false);
+  assert.match(build, /not a site asset/);
+});
+
+test('clips are the one coach voice, and together stay under 48 MB', () => {
   assert.equal(COACH_VOICE, 'aurora');
   assert.equal(PRACTICE_VOICE, 'af_bella');
   const meta = JSON.parse(readFileSync(new URL('../public/voice/voice.json', import.meta.url), 'utf8'));
@@ -124,7 +135,7 @@ test('clips are the one coach voice, and together stay under 16 MB', () => {
   assert.equal(meta.bitrate, '48k');
   assert.equal(meta.source, 'xai-tts');
   const total = Object.values(VOICE_CLIPS).reduce((sum, file) => sum + statSync(new URL(`../public/${file}`, import.meta.url)).size, 0);
-  assert.ok(total < 16 * 1024 * 1024, `clips total ${total} bytes`);
+  assert.ok(total < 48 * 1024 * 1024, `clips total ${total} bytes`);
   const fixed = fixedVoiceLines(phrases, COACH_VOICE);
   assert.equal(fixed.includes(phrases[0]), true);
   assert.equal(fixed.some(line => /match how i say this/i.test(line)), false);
@@ -162,6 +173,12 @@ test('the practice voice has its own clips for cues, leads, and the same phrase 
   assert.deepEqual(planSpeech('Good.', has), [{ clip: 'Good.' }]);
   assert.deepEqual(planSpeech('End up on maybe.', has), [{ clip: '~end up on' }, { clip: '~maybe' }]);
   assert.equal(planSpeech('End up on maybe.', has).some(part => part.clip === '~end'), false);
+  assert.deepEqual(planSpeech('End up on the.', has), [{ clip: 'End up on the.' }]);
+  assert.deepEqual(planSpeech('Keep the end up.', has), [{ clip: 'Keep the end up.' }]);
+  assert.deepEqual(planSpeech('Listen.', has), [{ clip: 'Listen.' }]);
+  assert.deepEqual(planSpeech('Try it again with me.', has), [{ clip: 'Try it again with me.' }]);
+  assert.equal(VOICE_CLIPS["~i'm"], 'voice/2907ed40.mp3');
+  assert.equal(VOICE_CLIPS["~it's"], 'voice/ff263c5e.mp3');
   const cue = PRACTICE_CUE_LIBRARY.heavy.variants[0];
   assert.deepEqual(planSpeech(`Arriving went heavy. ${cue}`, hasPractice), [{ clip: '~arriving' }, { clip: '~went heavy' }, { clip: cue }]);
   for (const phrase of phrases) {
@@ -172,6 +189,6 @@ test('the practice voice has its own clips for cues, leads, and the same phrase 
   }
   const total = Object.values(PRACTICE_CLIPS).reduce((sum, file) => sum + statSync(new URL(`../public/${file}`, import.meta.url)).size, 0);
   assert.ok(total < 16 * 1024 * 1024, `practice clips total ${total} bytes`);
-  // Praise, the numberless technique tips, the pass notes, and the conversation questions are Aurora-only.
-  assert.ok(Object.keys(PRACTICE_CLIPS).length >= Object.keys(VOICE_CLIPS).length - 100);
+  // Expanded coaching lines and the new solos are Aurora-only, so the coach bank is larger.
+  assert.ok(Object.keys(VOICE_CLIPS).length > Object.keys(PRACTICE_CLIPS).length);
 });
