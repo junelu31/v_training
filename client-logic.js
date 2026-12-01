@@ -369,13 +369,33 @@ function finishWeek(week) {
   };
 }
 
-function trendSummary(current, previous) {
+export function dayCount(count) {
+  const n = Math.max(0, Math.round(Number(count) || 0));
+  return `${n} ${n === 1 ? 'day' : 'days'}`;
+}
+
+function trendSummary(weeks) {
+  const list = Array.isArray(weeks) ? weeks : [];
+  const current = list[list.length - 1];
+  const previous = list[list.length - 2];
   const rate = week => (week && week.attempted > 0 ? (week.passed / week.attempted) * 100 : null);
   const nowRate = rate(current);
   const thenRate = rate(previous);
   if (nowRate == null && thenRate == null) return 'No scored phrases in the last two weeks.';
   if (nowRate == null) return 'No scored phrases this week yet.';
-  if (thenRate == null) return `This week’s pass rate is ${Math.round(nowRate)}%. Last week had no scored phrases.`;
+  if (thenRate == null) {
+    let earlier = null;
+    for (let index = list.length - 3; index >= 0; index -= 1) {
+      if (list[index] && list[index].attempted > 0) {
+        earlier = list[index];
+        break;
+      }
+    }
+    const now = `This week’s pass rate is ${Math.round(nowRate)}%.`;
+    if (!earlier) return `${now} Last week had no scored phrases.`;
+    const earlierRate = Math.round((earlier.passed / earlier.attempted) * 100);
+    return `${now} Last week had no scored phrases. The last scored week was ${earlier.label}, at ${earlierRate}%.`;
+  }
   const delta = Math.round(nowRate - thenRate);
   if (delta > 0) return `Pass rate up ${delta}% from last week.`;
   if (delta < 0) return `Pass rate down ${Math.abs(delta)}% from last week.`;
@@ -419,7 +439,7 @@ export function weeklyTrend(source = {}, now = new Date()) {
   const baselineRaw = baselineAttempt?.raw || {};
   return {
     weeks: finished,
-    summary: trendSummary(finished[finished.length - 1], finished[finished.length - 2]),
+    summary: trendSummary(finished),
     baseline: {
       f2Hz: finiteIn(baselineRaw.f2, 400, 4000),
       h1h2Db: finiteIn(baselineRaw.h1h2, -40, 40)
@@ -514,7 +534,11 @@ export function weeklyTrendHtml(trend) {
     ? `How heavy or light the voice is. A higher number is lighter. Aurora sits near ${AURORA_H1H2_DB} dB.`
     : `How heavy or light the voice is. A higher number is lighter. Aurora sits near ${AURORA_H1H2_DB} dB. Your baseline is ${baseline.h1h2Db} dB.`;
   const visible = week => week.sessions > 0 || week.pitchHz != null || week.brightnessDb != null || week.f2Hz != null || week.h1h2Db != null;
-  return `<p class="trend-summary">${escapeHtml(data.summary || '')}</p>
+  const scored = data.weeks.filter(visible);
+  const lone = scored.length === 1
+    ? `<p class="trend-empty">One week saved so far, ${escapeHtml(scored[0].label)}. A second week draws the line.</p>`
+    : '';
+  return `<p class="trend-summary">${escapeHtml(data.summary || '')}</p>${lone}
     <p class="trend-caption">Pass rate</p>${passChart(data.weeks)}
     <p class="trend-caption">Pitch vs ${AURORA_PITCH_HZ} Hz</p>${sparkChart(data.weeks, 'pitchHz', AURORA_PITCH_HZ, 'Average pitch versus 172 hertz')}
     <p class="trend-caption">Brightness vs ${AURORA_BRIGHTNESS_DB} dB</p>${sparkChart(data.weeks, 'brightnessDb', AURORA_BRIGHTNESS_DB, 'Average brightness versus -13.6 decibels')}

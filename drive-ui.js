@@ -1,5 +1,5 @@
 import { SAMPLE_RATE, createTurnDetector, resampleLinear } from './drive-dsp.js';
-import { classifyUtterance, clipSliceForWord, conversationTimings, createCoachSession, expectedVoicedMs, followUpLine, gradeWordTake, localizedDrillWords, matchCommand, matchVoiceRequest, openingLine, parseEar, passNote, phraseDifficulty, MAX_PHRASE_ATTEMPTS, shouldLeavePhrase } from './drive-coach.js';
+import { classifyUtterance, clipSliceForWord, conversationTimings, createCoachSession, expectedVoicedMs, followUpLine, gradeWordTake, localizedDrillWords, matchCommand, matchVoiceRequest, openingLine, parseEar, passNote, phraseDifficulty, MAX_PHRASE_ATTEMPTS, MAX_WORD_TRIES, shouldLeavePhrase } from './drive-coach.js';
 import { CONVERSATION_NOISY_CAP, CONVERSATION_NOISY_LINE } from './drive-conversation.js';
 import { praiseLine } from './drive-cues.js';
 import { readPracticeMode, writePracticeMode } from './drive-launch.js';
@@ -114,7 +114,8 @@ function paintProgress() {
   }
   const status = session.status();
   if (status.wordDrill) {
-    node.textContent = `Word practice: ${status.wordDrill}`;
+    const upcoming = Math.min((status.wordTries || 0) + 1, MAX_WORD_TRIES);
+    node.textContent = `Try ${upcoming} of ${MAX_WORD_TRIES}`;
     return;
   }
   const phrase = session.prompt();
@@ -957,9 +958,26 @@ async function endPractice() {
 function spokenLine(turn, local, voice = COACH_VOICE) {
   if (turn?.tooNoisy || turn?.reason === 'noise') return local?.feedback?.text || readTurn(turn, voice).text || '';
   if (local?.feedback?.spoken && local.feedback.text) return local.feedback.text;
+  if (typeof turn?.lineCue === 'string' && turn.lineCue) return turn.lineCue;
   const take = readTurn(turn, voice);
   if (take.text) return take.text;
   return '';
+}
+
+/**
+ * A word-level line keeps its issue. A phrase cue from the session reader
+ * (breath, fry, a falling end) is coaching, so it is not a pass.
+ */
+export function applyCoachLine(feedback, localText) {
+  const wordLine = Boolean(feedback?.spoken && feedback?.text);
+  const text = localText || '';
+  const phraseCue = !wordLine && Boolean(text);
+  return {
+    ...(feedback || {}),
+    text: text || feedback?.text || '',
+    spoken: Boolean(text) || Boolean(feedback?.spoken),
+    issue: phraseCue ? 'cue' : feedback?.issue
+  };
 }
 
 export function reviewLiveTurn(turn, coachSession, { goal, at = Date.now(), prompt, voice = COACH_VOICE } = {}) {
@@ -1107,7 +1125,7 @@ export function planCoachTurn({
     lastLine
   });
   const localText = spokenLine(turn, judged, voice);
-  if (judged.feedback) judged.feedback = { ...judged.feedback, text: localText, spoken: Boolean(localText) };
+  if (judged.feedback) judged.feedback = applyCoachLine(judged.feedback, localText);
   const noted = coachSession.noteAnalysis(judged, { transcript: conversing ? said : (heard || prompt), at });
   if (noted.ignored) {
     const afterIgnored = coachSession.status();

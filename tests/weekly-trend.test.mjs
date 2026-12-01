@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCoachSession, takeSound } from '../drive-coach.js';
-import { isoWeekKey, weeklyTrend, weeklyTrendHtml } from '../client-logic.js';
+import { dayCount, isoWeekKey, weeklyTrend, weeklyTrendHtml } from '../client-logic.js';
 
 const monday = new Date(2026, 10, 2, 9, 0, 0);
 
@@ -120,6 +120,26 @@ test('an empty fortnight says so, and a first scored week does not invent a delt
     driveLog: [drive(new Date(2026, 9, 26, 9).toISOString(), { achieved: 1, attempted: 1, total: 1, problems: [] }, 'old')]
   }, monday);
   assert.equal(quiet.summary, 'No scored phrases this week yet.');
+  assert.match(weeklyTrendHtml(only), /One week saved so far/);
+});
+
+test('an empty week between scored weeks names the last scored week', () => {
+  const earlier = new Date(2026, 9, 19, 9).toISOString();
+  const trend = weeklyTrend({
+    driveLog: [
+      drive(earlier, { achieved: 2, attempted: 3, total: 4, problems: [] }, 'gap-old'),
+      drive(monday.toISOString(), { achieved: 3, attempted: 4, total: 4, problems: [] }, 'gap-now')
+    ]
+  }, monday);
+  assert.match(trend.summary, /This week’s pass rate is 75%/);
+  assert.match(trend.summary, /Last week had no scored phrases/);
+  assert.match(trend.summary, /Oct 19, at 67%/);
+});
+
+test('a streak of one day is singular', () => {
+  assert.equal(dayCount(1), '1 day');
+  assert.equal(dayCount(0), '0 days');
+  assert.equal(dayCount(5), '5 days');
 });
 
 test('a graded take stores average pitch and resonance, and a noisy take does not', () => {

@@ -3,12 +3,14 @@ import assert from 'node:assert/strict';
 import { synthesizeWords } from '../drive-dsp.js';
 import {
   extractContours,
+  fittedLabelX,
   holdValue,
   normalizeResonance,
   pitchDeviation,
   readLiveHop,
   resonanceDeviation,
-  smoothContour
+  smoothContour,
+  trimPitchLead
 } from '../drive-pitch-lane.js';
 
 test('pitch deviation is green, amber, or red', () => {
@@ -62,4 +64,32 @@ test('a clip contour has pitch and vowel resonance, and a silent gap holds F2', 
   assert.equal(gap.voiced, false);
   assert.equal(gap.f2, first.f2);
   assert.notEqual(gap.f2, 0);
+});
+
+test('the pitch trace drops a leading unvoiced or off-pitch frame', () => {
+  const trimmed = trimPitchLead([
+    { t: 0, hz: NaN },
+    { t: 0.02, hz: 40 },
+    { t: 0.04, hz: 180 },
+    { t: 0.06, hz: 182 },
+    { t: 0.08, hz: 179 },
+    { t: 0.1, hz: 181 }
+  ]);
+  assert.equal(trimmed[0].hz, 180);
+  assert.ok(trimmed.every(point => point.hz > 100));
+  const kept = trimPitchLead([
+    { t: 0, hz: 180 },
+    { t: 0.02, hz: 181 },
+    { t: 0.04, hz: NaN },
+    { t: 0.06, hz: 179 },
+    { t: 0.08, hz: 180 }
+  ]);
+  assert.equal(kept.length, 5);
+  assert.equal(Number.isFinite(kept[2].hz), false);
+});
+
+test('the resonance label stays inside a short lane', () => {
+  const x = fittedLabelX(90, 52);
+  assert.ok(x >= 8);
+  assert.ok(x + 52 <= 90);
 });

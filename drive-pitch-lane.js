@@ -295,12 +295,43 @@ function elapsedOf(live) {
   return live.length ? live[live.length - 1].t : 0;
 }
 
+/** Drop leading unvoiced or off-pitch frames so the trace does not spike at the start. */
+export function trimPitchLead(points) {
+  const list = Array.isArray(points) ? points : [];
+  let start = 0;
+  while (start < list.length && !(Number.isFinite(list[start]?.hz) && list[start].hz > 0)) start += 1;
+  const rest = list.slice(start);
+  const voiced = rest.filter(point => Number.isFinite(point?.hz) && point.hz > 0);
+  if (voiced.length < 4) return rest;
+  const body = voiced.slice(1).map(point => point.hz).sort((a, b) => a - b);
+  const mid = body[Math.floor(body.length / 2)];
+  let cut = 0;
+  while (cut < rest.length - 2) {
+    const hz = rest[cut]?.hz;
+    if (!(Number.isFinite(hz) && hz > 0)) {
+      cut += 1;
+      continue;
+    }
+    if (Math.abs(12 * Math.log2(hz / mid)) <= 3) break;
+    cut += 1;
+  }
+  return rest.slice(cut);
+}
+
+/** Keep a lane label inside the canvas. A fixed inset clips "bright" to "brig" on a short lane. */
+export function fittedLabelX(width, textWidth, pad = 8) {
+  const room = Number(width) || 0;
+  const text = Number(textWidth) || 0;
+  return Math.max(pad, room - text - pad);
+}
+
 function drawPitchLane(ctx, x, y, w, h, target, live, floorHz) {
   ctx.fillStyle = '#1c1a16';
   ctx.fillRect(x, y, w, h);
-  const pitch = target?.pitch || [];
+  const pitch = trimPitchLead(target?.pitch || []);
+  const livePitch = trimPitchLead(live || []);
   const hz = pitch.map(point => point.hz).filter(Number.isFinite);
-  for (const point of live) if (Number.isFinite(point.hz)) hz.push(point.hz);
+  for (const point of livePitch) if (Number.isFinite(point.hz)) hz.push(point.hz);
   if (Number.isFinite(floorHz)) hz.push(floorHz);
   let lo = hz.length ? Math.min(...hz) : 120;
   let hi = hz.length ? Math.max(...hz) : 240;
@@ -324,7 +355,7 @@ function drawPitchLane(ctx, x, y, w, h, target, live, floorHz) {
     ctx.globalAlpha = 1;
   }
   strokeSeries(ctx, pitch, point => xAt(point.t), point => yAt(point.hz), '#d7ece3', 3);
-  strokeLive(ctx, live, point => xAt(onset + point.t), point => yAt(point.hz), (point, index) => {
+  strokeLive(ctx, livePitch, point => xAt(onset + point.t), point => yAt(point.hz), (point, index) => {
     const targetHz = holdValue(pitch, onset + point.t, 'hz');
     return deviationColor(pitchDeviation(point.hz, targetHz, floorHz));
   }, point => weightThickness(point.h1h2));
@@ -360,9 +391,10 @@ function drawResonanceLane(ctx, x, y, w, h, target, live) {
   ctx.stroke();
   ctx.globalAlpha = 1;
   ctx.fillStyle = '#c9c0b4';
-  ctx.font = `${Math.max(11, Math.round(w * 0.028))}px sans-serif`;
+  ctx.font = `${Math.min(13, Math.max(11, Math.round(Math.min(w, h * 4) * 0.028)))}px sans-serif`;
   ctx.fillText('dark', 8, y + h - 6);
-  ctx.fillText('bright', w - 64, y + 16);
+  const bright = 'bright';
+  ctx.fillText(bright, x + fittedLabelX(w, ctx.measureText(bright).width), y + 16);
   strokeLive(ctx, live, point => xAt(onset + point.t), point => {
     const targetF2 = holdValue(resonance, onset + point.t, 'f2');
     const norm = normalizeResonance(point.f2, targetF2);

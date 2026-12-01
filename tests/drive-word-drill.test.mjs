@@ -3,13 +3,17 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   createCoachSession,
+  drillWords,
   gradeWordTake,
   localizedDrillWords,
   clipSliceForWord,
-  MAX_WORD_TRIES
+  MAX_WORD_TRIES,
+  shouldLeavePhrase
 } from '../drive-coach.js';
-import { planCoachTurn } from '../drive-ui.js';
+import { applyCoachLine, planCoachTurn } from '../drive-ui.js';
 import { COACH_VOICE } from '../drive-voice.js';
+import { SESSION_LINES } from '../drive-session.js';
+import { CONVERSATION_PROMPTS } from '../drive-conversation.js';
 
 const goal = { pitch: [160, 210], brightness: [-16, -10] };
 const phrase = 'I need bread';
@@ -178,6 +182,8 @@ test('drill helpers rank words, grade a single word, and slice when timings exis
   assert.equal(clipSliceForWord([], 'need'), null);
   const ui = readFileSync(new URL('../drive-ui.js', import.meta.url), 'utf8');
   assert.match(ui, /Word practice:/);
+  const progress = ui.slice(ui.indexOf('function paintProgress'), ui.indexOf('function voicedExpectation'));
+  assert.equal(progress.includes('Word practice'), false);
   const judge = ui.slice(ui.indexOf('async function judgeTurn'), ui.indexOf('function pushCaptured'));
   const wordAt = judge.indexOf("plan.type === 'word'");
   const followAt = judge.indexOf('await say(plan.follow)');
@@ -186,6 +192,78 @@ test('drill helpers rank words, grade a single word, and slice when timings exis
   assert.match(wordBranch, /return;/);
   assert.match(wordBranch, /plan\.model/);
   assert.equal(wordBranch.includes('session.prompt()'), false);
+});
+
+test('a dashed compound drills the real word, and a filler is never a target', () => {
+  assert.deepEqual(drillWords('Mmm—maybe we meet near noon.'), ['maybe', 'we', 'meet', 'near', 'noon']);
+  assert.deepEqual(drillWords("I'll meet you."), ["I'll", 'meet', 'you']);
+  assert.deepEqual(localizedDrillWords([
+    { text: 'Mmm—maybe', flags: [{ issue: 'low', speak: true, confidence: 0.9 }] },
+    { text: 'meet', flags: [{ issue: 'dark', speak: true, confidence: 0.4 }] }
+  ]), ['maybe', 'meet']);
+  assert.deepEqual(localizedDrillWords([
+    { text: 'Mmm', flags: [{ issue: 'low', speak: true, confidence: 0.9 }] }
+  ]), []);
+  for (const heard of ['maybe', 'Mmm maybe', 'Mmm—maybe', 'maybe we meet']) {
+    assert.equal(gradeWordTake({ words: [], transcript: heard, expected: 'maybe' }).passed, true, heard);
+    assert.equal(gradeWordTake({ words: [], transcript: heard, expected: 'Mmm—maybe' }).passed, true, heard);
+  }
+  assert.equal(gradeWordTake({ words: [], transcript: 'Mmm', expected: 'maybe' }).passed, false);
+  assert.equal(gradeWordTake({ words: [], transcript: 'mmm', expected: 'Mmm' }).passed, false);
+});
+
+test('every drillable word in the phrase bank and conversation prompts passes on its own spelling', async () => {
+  globalThis.window = globalThis.window || {};
+  await import('../course.js');
+  const content = globalThis.window.COURSE_CONTENT;
+  const week = content.drives.find(drive => drive.id === 'week-1');
+  const weekLines = week.lines.map(id => content.drills.find(drill => drill.id === id)?.phrase).filter(Boolean);
+  assert.equal(weekLines.length, 53);
+  const drills = content.drills.filter(drill => drill.phrase);
+  const lines = [...weekLines, ...drills.map(drill => drill.phrase), ...CONVERSATION_PROMPTS];
+  const seen = new Set();
+  for (const line of lines) {
+    for (const word of drillWords(line)) {
+      const key = word.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const grade = gradeWordTake({ words: [], transcript: word, expected: word });
+      assert.equal(grade.passed, true, `${word} in “${line}”`);
+    }
+  }
+  assert.ok(seen.size > 40);
+});
+
+test('a coaching note is not a pass, replays the sentence, and the wrap agrees', () => {
+  const breath = SESSION_LINES.breathiness;
+  assert.equal(applyCoachLine({ spoken: false, text: '', issue: 'held' }, breath).issue, 'cue');
+  assert.equal(applyCoachLine({ spoken: true, text: 'Need is closer.', issue: 'held' }, 'Need is closer.').issue, 'held');
+  const session = createCoachSession({ lines: ['Meet me here.', 'Next one.'], now: 0 });
+  const clean = take(burst({ hz: 180, f2: 1900, h1h2: 1, tilt: -5 }, 12));
+  let last;
+  for (let n = 0; n < 3; n += 1) {
+    last = planCoachTurn({
+      session,
+      turn: { ...clean, lineCue: breath },
+      heard: 'Meet me here.',
+      goal,
+      at: 1000 + n
+    });
+    if (n < 2) {
+      assert.equal(session.status().lineAttempts, n + 1);
+      assert.equal(last.feedbackText, breath);
+      assert.equal(last.praise, '');
+      assert.equal(last.follow, 'Meet me here.');
+      assert.equal(session.prompt(), 'Meet me here.');
+      assert.equal(shouldLeavePhrase({ passed: false, attempts: n + 1, mode: 'lines' }), false);
+    }
+  }
+  assert.equal(session.prompt(), 'Next one.');
+  assert.notEqual(last.follow, 'Meet me here.');
+  const wrap = session.wrapUp();
+  assert.equal(wrap.achieved, 0);
+  assert.equal(wrap.attempted, 1);
+  assert.equal(wrap.problems.length, 0);
 });
 
 test('a missed phrase comes back once later, and end practice does not wait for it', () => {

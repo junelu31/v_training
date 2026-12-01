@@ -43,6 +43,28 @@ export function tokenizePrompt(prompt) {
     .filter(Boolean);
 }
 
+// Humming and hesitation are not words to drill. Apostrophes stay inside a word.
+const DRILL_FILLERS = new Set(['mmm', 'hmm', 'hm', 'mm', 'um', 'uh', 'uhh', 'umm', 'er', 'ah']);
+const DRILL_DASH = /[\u2010\u2011\u2012\u2013\u2014\u2015-]+/;
+
+function wordKey(word) {
+  return String(word || '').toLowerCase().replace(/[^a-z]/g, '');
+}
+
+/** Real words in a drill target. Dashes split compounds; filler syllables drop out. */
+export function drillWords(text) {
+  const words = [];
+  for (const token of tokenizePrompt(text)) {
+    for (const part of String(token).split(DRILL_DASH)) {
+      const cleaned = part.replace(/^[^A-Za-z0-9']+|[^A-Za-z0-9']+$/g, '');
+      const key = wordKey(cleaned);
+      if (!key || DRILL_FILLERS.has(key)) continue;
+      words.push(cleaned);
+    }
+  }
+  return words;
+}
+
 function estimateSyllables(word) {
   const cleaned = String(word || '').toLowerCase().replace(/[^a-z]/g, '');
   if (!cleaned) return 1;
@@ -1073,20 +1095,22 @@ export function localizedDrillWords(measured = [], { limit = MAX_DRILL_WORDS } =
   const seen = new Set();
   const words = [];
   for (const row of ranked) {
-    const key = row.text.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    words.push(row.text);
-    if (words.length >= limit) break;
+    for (const piece of drillWords(row.text)) {
+      const key = wordKey(piece);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      words.push(piece);
+      if (words.length >= limit) return words;
+    }
   }
   return words;
 }
 
-/** One word passes when the transcript is that word and the weight, resonance, pitch, and fry checks stay quiet. */
+/** One word passes when the transcript contains it and the weight, resonance, pitch, and fry checks stay quiet. */
 export function gradeWordTake({ words = [], transcript = '', expected = '' } = {}) {
-  const want = normalizeCommandText(expected);
-  const saidWords = normalizeCommandText(transcript).split(' ').filter(Boolean);
-  const match = Boolean(want) && saidWords.includes(want);
+  const want = drillWords(expected).map(wordKey);
+  const said = new Set(drillWords(transcript).map(wordKey));
+  const match = want.length > 0 && want.every(token => said.has(token));
   const flagged = (Array.isArray(words) ? words : []).some(word =>
     (word?.flags || []).some(flag => flag.speak && WORD_GRADE_ISSUES.has(flag.issue))
   );
@@ -1387,7 +1411,8 @@ export function createCoachSession({
       return {
         paused, stopped, mode, lineIndex, cursor, phraseCount, phrases: phrases.length,
         lineAttempts, lineCount: lines.length, exhausted: exhausted(),
-        wordDrill: wordDrill ? wordDrill.words[wordDrill.index] || '' : ''
+        wordDrill: wordDrill ? wordDrill.words[wordDrill.index] || '' : '',
+        wordTries: wordDrill ? wordDrill.tries : 0
       };
     },
     noteAnalysis(result, { transcript = '', at = Date.now() } = {}) {
@@ -1447,7 +1472,7 @@ export function createCoachSession({
         }
       }
       const noteIssue = result.feedback?.issue;
-      if (result.feedback?.spoken && noteIssue && noteIssue !== 'noisy' && noteIssue !== 'held') {
+      if (result.feedback?.spoken && noteIssue && noteIssue !== 'noisy' && noteIssue !== 'held' && noteIssue !== 'cue') {
         record.issues.push(noteIssue);
         record.note = {
           phrase: plain(prompt() || result.feedback.word || '', 120),

@@ -158,6 +158,10 @@ test('the practice voice has its own clips for cues, leads, and the same phrase 
     assert.ok(PRACTICE_CLIPS[key], key);
     assert.ok(existsSync(new URL(`../public/${clipFile(key, PRACTICE_VOICE)}`, import.meta.url)), key);
   }
+  assert.deepEqual(planSpeech('Nice.', has), [{ clip: 'Nice.' }]);
+  assert.deepEqual(planSpeech('Good.', has), [{ clip: 'Good.' }]);
+  assert.deepEqual(planSpeech('End up on maybe.', has), [{ clip: '~end up on' }, { clip: '~maybe' }]);
+  assert.equal(planSpeech('End up on maybe.', has).some(part => part.clip === '~end'), false);
   const cue = PRACTICE_CUE_LIBRARY.heavy.variants[0];
   assert.deepEqual(planSpeech(`Arriving went heavy. ${cue}`, hasPractice), [{ clip: '~arriving' }, { clip: '~went heavy' }, { clip: cue }]);
   for (const phrase of phrases) {
