@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { synthesizeWords } from '../drive-dsp.js';
 import {
+  createPitchLane,
   extractContours,
   fittedLabelX,
   holdValue,
@@ -92,4 +93,33 @@ test('the resonance label stays inside a short lane', () => {
   const x = fittedLabelX(90, 52);
   assert.ok(x >= 8);
   assert.ok(x + 52 <= 90);
+});
+
+test('a live formant hop waits for 60 ms and stays off the sample push', () => {
+  const canvas = {
+    hidden: true,
+    clientWidth: 320,
+    clientHeight: 180,
+    width: 0,
+    height: 0,
+    getContext() {
+      return new Proxy({}, {
+        get(_target, prop) {
+          if (prop === 'createLinearGradient') return () => ({ addColorStop() {} });
+          if (prop === 'measureText') return () => ({ width: 20 });
+          return () => {};
+        },
+        set() { return true; }
+      });
+    }
+  };
+  const lane = createPitchLane(canvas);
+  lane.setEnabled(true);
+  const made = synthesizeWords([{ text: 'ee', ms: 100, f0: 190, f1: 350, f2: 2100, seed: 8, gapMs: 0 }]);
+  lane.pushSamples(made.samples, 16000);
+  assert.equal(lane.livePoints().length, 0);
+  assert.ok(lane.queuedSamples() >= 1280);
+  lane.drain(1000);
+  assert.ok(lane.livePoints().some(point => point.f2 > 400));
+  lane.stop();
 });
