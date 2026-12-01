@@ -1,0 +1,77 @@
+[
+  {
+    "text": "Nice.",
+    "key": "nice.",
+    "file": "voice/7621bd96.mp3"
+  },
+  {
+    "text": "Good.",
+    "key": "good.",
+    "file": "voice/1b6ea642.mp3"
+  },
+  {
+    "text": "Nice one.",
+    "key": "nice one.",
+    "file": "voice/c4e005b2.mp3"
+  },
+  {
+    "text": "Good one.",
+    "key": "good one.",
+    "file": "voice/842aa816.mp3"
+  },
+  {
+    "text": "That is nice.",
+    "key": "that is nice.",
+    "file": "voice/cb003411.mp3"
+  },
+  {
+    "text": "That is good.",
+    "key": "that is good.",
+    "file": "voice/754879e5.mp3"
+  },
+  {
+    "text": "That held.",
+    "key": "that held.",
+    "file": "voice/e684c2df.mp3"
+  },
+  {
+    "text": "Easy.",
+    "key": "easy.",
+    "file": "voice/9769616f.mp3"
+  },
+  {
+    "text": "Nice and easy.",
+    "key": "nice and easy.",
+    "file": "voice/5a8fba55.mp3"
+  },
+  {
+    "text": "keep the end up",
+    "key": "~keep the end up",
+    "file": "voice/bdb8327b.mp3",
+    "fragment": true
+  },
+  {
+    "text": "end up on",
+    "key": "~end up on",
+    "file": "voice/95e49de8.mp3",
+    "fragment": true
+  },
+  {
+    "text": "up on",
+    "key": "~up on",
+    "file": "voice/3c70a595.mp3",
+    "fragment": true
+  },
+  {
+    "text": "easy on",
+    "key": "~easy on",
+    "file": "voice/8575c7e8.mp3",
+    "fragment": true
+  },
+  {
+    "text": "slow on",
+    "key": "~slow on",
+    "file": "voice/dd931c4d.mp3",
+    "fragment": true
+  }
+]

@@ -245,6 +245,7 @@ export function escapeHtml(text) {
 export const TREND_WEEKS = 8;
 export const AURORA_PITCH_HZ = 172;
 export const AURORA_BRIGHTNESS_DB = -13.6;
+export const AURORA_H1H2_DB = -5.9;
 
 const TREND_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const TREND_ISSUES = {
@@ -298,6 +299,10 @@ function trendWeeks(now, count) {
       hzN: 0,
       dbSum: 0,
       dbN: 0,
+      f2Sum: 0,
+      f2N: 0,
+      h1Sum: 0,
+      h1N: 0,
       issues: new Map()
     });
   }
@@ -308,10 +313,12 @@ function finiteIn(value, min, max) {
   return Number.isFinite(value) && value >= min && value <= max ? value : null;
 }
 
-function addMeasure(week, hz, db, weight) {
+function addMeasure(week, hz, db, weight, extra = {}) {
   if (!(weight > 0)) return;
   const pitch = finiteIn(hz, 50, 500);
   const bright = finiteIn(db, -60, 20);
+  const resonance = finiteIn(extra.f2, 400, 4000);
+  const weightDb = finiteIn(extra.h1h2, -40, 40);
   if (pitch != null) {
     week.hzSum += pitch * weight;
     week.hzN += weight;
@@ -319,6 +326,14 @@ function addMeasure(week, hz, db, weight) {
   if (bright != null) {
     week.dbSum += bright * weight;
     week.dbN += weight;
+  }
+  if (resonance != null) {
+    week.f2Sum += resonance * weight;
+    week.f2N += weight;
+  }
+  if (weightDb != null) {
+    week.h1Sum += weightDb * weight;
+    week.h1N += weight;
   }
 }
 
@@ -347,6 +362,8 @@ function finishWeek(week) {
     passRate,
     pitchHz: week.hzN > 0 ? Math.round((week.hzSum / week.hzN) * 10) / 10 : null,
     brightnessDb: week.dbN > 0 ? Math.round((week.dbSum / week.dbN) * 10) / 10 : null,
+    f2Hz: week.f2N > 0 ? Math.round(week.f2Sum / week.f2N) : null,
+    h1h2Db: week.h1N > 0 ? Math.round((week.h1Sum / week.h1N) * 10) / 10 : null,
     issue: issue?.issue || null,
     issueLabel: issue?.label || ''
   };
@@ -386,7 +403,7 @@ export function weeklyTrend(source = {}, now = new Date()) {
       week.attempted += wrap.attempted;
     }
     const sound = wrap?.sound;
-    if (sound && Number.isInteger(sound.takes) && sound.takes > 0) addMeasure(week, sound.hz, sound.db, sound.takes);
+    if (sound && Number.isInteger(sound.takes) && sound.takes > 0) addMeasure(week, sound.hz, sound.db, sound.takes, sound);
     for (const note of Array.isArray(wrap?.notes) ? wrap.notes : []) {
       if (note && TREND_ISSUES[note.issue]) week.issues.set(note.issue, (week.issues.get(note.issue) || 0) + 1);
     }
@@ -395,12 +412,18 @@ export function weeklyTrend(source = {}, now = new Date()) {
     const week = byKey.get(isoWeekKey(attempt?.date));
     const raw = attempt?.raw;
     if (!week || !raw) continue;
-    addMeasure(week, raw.pitch, raw.brightness, 1);
+    addMeasure(week, raw.pitch, raw.brightness, 1, raw);
   }
   const finished = weeks.map(finishWeek);
+  const baselineAttempt = (Array.isArray(source.attempts) ? source.attempts : []).find(item => item?.id && item.id === source.baselineAttemptId);
+  const baselineRaw = baselineAttempt?.raw || {};
   return {
     weeks: finished,
-    summary: trendSummary(finished[finished.length - 1], finished[finished.length - 2])
+    summary: trendSummary(finished[finished.length - 1], finished[finished.length - 2]),
+    baseline: {
+      f2Hz: finiteIn(baselineRaw.f2, 400, 4000),
+      h1h2Db: finiteIn(baselineRaw.h1h2, -40, 40)
+    }
   };
 }
 
@@ -435,8 +458,9 @@ function sparkChart(weeks, key, target, label) {
   const width = 320;
   const height = 88;
   const pad = 14;
-  let lo = Math.min(...finite, target);
-  let hi = Math.max(...finite, target);
+  const hasTarget = Number.isFinite(target);
+  let lo = Math.min(...finite, ...(hasTarget ? [target] : []));
+  let hi = Math.max(...finite, ...(hasTarget ? [target] : []));
   if (hi - lo < 1) {
     lo -= 1;
     hi += 1;
@@ -444,7 +468,9 @@ function sparkChart(weeks, key, target, label) {
   const span = hi - lo || 1;
   const xAt = index => pad + (weeks.length === 1 ? (width - pad * 2) / 2 : index / (weeks.length - 1) * (width - pad * 2));
   const yAt = value => pad + (1 - (value - lo) / span) * (height - pad * 2);
-  const targetY = yAt(target);
+  const targetLine = hasTarget
+    ? `<line x1="${pad}" y1="${svgNum(yAt(target))}" x2="${width - pad}" y2="${svgNum(yAt(target))}" stroke="#718f7d" stroke-dasharray="4 4" stroke-width="1.5"></line>`
+    : '';
   let path = '';
   let pen = false;
   weeks.forEach((week, index) => {
@@ -459,28 +485,40 @@ function sparkChart(weeks, key, target, label) {
   const dots = weeks.map((week, index) => Number.isFinite(week[key])
     ? `<circle cx="${svgNum(xAt(index))}" cy="${svgNum(yAt(week[key]))}" r="3.5" fill="#fffdf8" stroke="#e77a60" stroke-width="2"></circle>`
     : '').join('');
-  return `<svg class="trend-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)}">${`<line x1="${pad}" y1="${svgNum(targetY)}" x2="${width - pad}" y2="${svgNum(targetY)}" stroke="#718f7d" stroke-dasharray="4 4" stroke-width="1.5"></line><path d="${path.trim()}" fill="none" stroke="#e77a60" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></path>${dots}`}</svg>`;
+  return `<svg class="trend-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="${escapeHtml(label)}">${`${targetLine}<path d="${path.trim()}" fill="none" stroke="#e77a60" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"></path>${dots}`}</svg>`;
 }
 
 function weekLine(week) {
   const sessions = `${week.sessions} session${week.sessions === 1 ? '' : 's'}`;
   const passed = week.attempted > 0 ? `${week.passed} of ${week.attempted} passed` : 'no scored phrases';
   const pitch = week.pitchHz == null ? 'pitch not saved' : `${week.pitchHz} Hz`;
-  const bright = week.brightnessDb == null ? 'resonance not saved' : `${week.brightnessDb} dB`;
+  const bright = week.brightnessDb == null ? 'brightness not saved' : `${week.brightnessDb} dB brightness`;
+  const resonance = week.f2Hz == null ? 'resonance not saved' : `resonance ${week.f2Hz} Hz`;
+  const weight = week.h1h2Db == null ? 'vocal weight not saved' : `vocal weight ${week.h1h2Db} dB`;
   const issue = week.issueLabel ? week.issueLabel : 'no main note';
-  return `<li><b>${escapeHtml(week.label)}</b><span>${escapeHtml(`${sessions} · ${passed}`)}</span><span>${escapeHtml(`${pitch} · ${bright} · ${issue}`)}</span></li>`;
+  return `<li><b>${escapeHtml(week.label)}</b><span>${escapeHtml(`${sessions} · ${passed}`)}</span><span>${escapeHtml(`${pitch} · ${bright} · ${resonance} · ${weight} · ${issue}`)}</span></li>`;
 }
 
 /** Inline SVG and a readable week list. Numbers and labels only; no stored prose. */
 export function weeklyTrendHtml(trend) {
   const data = trend && Array.isArray(trend.weeks) ? trend : { weeks: [], summary: '' };
-  const any = data.weeks.some(week => week.sessions > 0 || week.pitchHz != null || week.brightnessDb != null);
+  const any = data.weeks.some(week => week.sessions > 0 || week.pitchHz != null || week.brightnessDb != null || week.f2Hz != null || week.h1h2Db != null);
   if (!any) {
-    return `<p class="trend-summary">${escapeHtml(data.summary || 'No scored phrases in the last two weeks.')}</p><p class="trend-empty">Drive sessions show up here after practice. Older sessions without pitch or resonance are left out of those averages.</p>`;
+    return `<p class="trend-summary">${escapeHtml(data.summary || 'No scored phrases in the last two weeks.')}</p><p class="trend-empty">Drive sessions show up here after practice. Older sessions without pitch or brightness are left out of those averages.</p>`;
   }
+  const baseline = data.baseline || {};
+  const resonanceNote = baseline.f2Hz == null
+    ? 'How forward the voice sits. Save a baseline to compare later weeks with your own voice.'
+    : `How forward the voice sits, compared with your baseline of ${baseline.f2Hz} Hz.`;
+  const weightNote = baseline.h1h2Db == null
+    ? `How heavy or light the voice is. A higher number is lighter. Aurora sits near ${AURORA_H1H2_DB} dB.`
+    : `How heavy or light the voice is. A higher number is lighter. Aurora sits near ${AURORA_H1H2_DB} dB. Your baseline is ${baseline.h1h2Db} dB.`;
+  const visible = week => week.sessions > 0 || week.pitchHz != null || week.brightnessDb != null || week.f2Hz != null || week.h1h2Db != null;
   return `<p class="trend-summary">${escapeHtml(data.summary || '')}</p>
     <p class="trend-caption">Pass rate</p>${passChart(data.weeks)}
     <p class="trend-caption">Pitch vs ${AURORA_PITCH_HZ} Hz</p>${sparkChart(data.weeks, 'pitchHz', AURORA_PITCH_HZ, 'Average pitch versus 172 hertz')}
-    <p class="trend-caption">Resonance vs ${AURORA_BRIGHTNESS_DB} dB</p>${sparkChart(data.weeks, 'brightnessDb', AURORA_BRIGHTNESS_DB, 'Average resonance versus -13.6 decibels')}
-    <ol class="trend-weeks">${data.weeks.filter(week => week.sessions > 0 || week.pitchHz != null || week.brightnessDb != null).map(weekLine).join('')}</ol>`;
+    <p class="trend-caption">Brightness vs ${AURORA_BRIGHTNESS_DB} dB</p>${sparkChart(data.weeks, 'brightnessDb', AURORA_BRIGHTNESS_DB, 'Average brightness versus -13.6 decibels')}
+    <p class="trend-caption">Resonance</p><p class="trend-empty">${escapeHtml(resonanceNote)}</p>${sparkChart(data.weeks, 'f2Hz', baseline.f2Hz, 'Resonance, how forward the voice sits')}
+    <p class="trend-caption">Vocal weight</p><p class="trend-empty">${escapeHtml(weightNote)}</p>${sparkChart(data.weeks, 'h1h2Db', AURORA_H1H2_DB, 'Vocal weight versus Aurora')}
+    <ol class="trend-weeks">${data.weeks.filter(visible).map(weekLine).join('')}</ol>`;
 }

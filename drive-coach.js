@@ -94,9 +94,9 @@ export function wordPhonetics(issue) {
   return name || how || '';
 }
 
-/** Leave the phrase after a clean pass or once the attempt cap is used. Free talk stays put. */
+/** Leave the phrase after a clean pass or once the attempt cap is used. Free talk and conversation stay put. */
 export function shouldLeavePhrase({ ignored = false, passed = false, attempts = 0, mode = 'lines' } = {}) {
-  if (ignored || (mode !== 'lines' && mode !== 'japanese')) return false;
+  if (ignored || mode !== 'lines') return false;
   return Boolean(passed) || attempts >= MAX_PHRASE_ATTEMPTS;
 }
 
@@ -108,11 +108,18 @@ function roundTenth(value) {
   return Math.round(value * 10) / 10;
 }
 
-// Same window as Worker validateSound. A tenth outside it rejects the whole progress save.
+// Pitch and brightness still have to land in the saved window. Resonance, vocal
+// weight, and tilt are optional: a reading outside its window is left off the take.
 const SOUND_HZ_MIN = 50;
 const SOUND_HZ_MAX = 500;
 const SOUND_DB_MIN = -60;
 const SOUND_DB_MAX = 20;
+const SOUND_F2_MIN = 400;
+const SOUND_F2_MAX = 4000;
+const SOUND_H1_MIN = -40;
+const SOUND_H1_MAX = 40;
+const SOUND_TILT_MIN = -40;
+const SOUND_TILT_MAX = 20;
 
 function savedTenth(value, min, max) {
   if (!Number.isFinite(value) || value < min || value > max) return null;
@@ -121,20 +128,34 @@ function savedTenth(value, min, max) {
   return tenth;
 }
 
-/** Median pitch and brightness for one graded take. Missing either measure, or a reading outside the saved window, returns null. */
+/** Median pitch and brightness for one graded take. Missing either of those, or a reading outside the saved window, returns null. Resonance (F2), vocal weight (H1-H2), and tilt are added when they land in range. */
 export function takeSound(words = []) {
   const hzValues = [];
   const dbValues = [];
+  const f2Values = [];
+  const h1Values = [];
+  const tiltValues = [];
   for (const word of Array.isArray(words) ? words : []) {
     if (!word || (Number.isFinite(word.voiced) && word.voiced < 2)) continue;
     if (Number.isFinite(word.hz)) hzValues.push(word.hz);
     const db = Number.isFinite(word.brightness) ? word.brightness : word.resonance;
     if (Number.isFinite(db)) dbValues.push(db);
+    const f2 = Number.isFinite(word.f2Local) ? word.f2Local : word.f2;
+    if (Number.isFinite(f2)) f2Values.push(f2);
+    if (Number.isFinite(word.h1h2)) h1Values.push(word.h1h2);
+    if (Number.isFinite(word.tilt)) tiltValues.push(word.tilt);
   }
   const hz = savedTenth(finiteMedian(hzValues), SOUND_HZ_MIN, SOUND_HZ_MAX);
   const db = savedTenth(finiteMedian(dbValues), SOUND_DB_MIN, SOUND_DB_MAX);
   if (hz == null || db == null) return null;
-  return { hz, db };
+  const sound = { hz, db };
+  const f2 = savedTenth(finiteMedian(f2Values), SOUND_F2_MIN, SOUND_F2_MAX);
+  const h1h2 = savedTenth(finiteMedian(h1Values), SOUND_H1_MIN, SOUND_H1_MAX);
+  const tilt = savedTenth(finiteMedian(tiltValues), SOUND_TILT_MIN, SOUND_TILT_MAX);
+  if (f2 != null) sound.f2 = f2;
+  if (h1h2 != null) sound.h1h2 = h1h2;
+  if (tilt != null) sound.tilt = tilt;
+  return sound;
 }
 
 function voicedSpan(frames) {
@@ -332,11 +353,29 @@ export function measureWords(analysis, prompt, goal = {}, timings = null) {
     } else if (enough && Number.isFinite(word.centroid) && Number.isFinite(phraseCentroid) && word.centroid < phraseCentroid - 180 && Number.isFinite(word.f2) && Number.isFinite(phraseF2) && word.f2 < phraseF2 - 180) {
       addFlag(flags, 'dark', (phraseCentroid - word.centroid) / 280, `centroid ${Math.round(word.centroid)} Hz`);
     }
-    if (enough && flags.some(flag => flag.issue === 'drop') && Number.isFinite(word.tilt) && Number.isFinite(phraseTilt) && word.tilt < phraseTilt - 0.6) {
-      addFlag(flags, 'heavy', 0.74, `tilt ${word.tilt.toFixed(1)} dB/octave, heavier than the phrase`);
+    // Vocal weight uses H1-H2 when the take has it. A light H1-H2 (more positive)
+    // is not heavy just because the tilt is a little darker than the rest of the phrase.
+    const weight = word.h1h2;
+    const hasWeight = Number.isFinite(weight);
+    const lightWeight = hasWeight && weight > 1;
+    const heavyWeight = hasWeight && weight < -2;
+    const darkerTilt = Number.isFinite(word.tilt) && Number.isFinite(phraseTilt) && word.tilt < phraseTilt - 0.6;
+    const steepTilt = Number.isFinite(word.tilt) && word.tilt < -8.5 && Number.isFinite(phraseTilt) && word.tilt < phraseTilt - 1.4;
+    const weightEvidence = hasWeight && Number.isFinite(word.tilt)
+      ? `H1-H2 ${weight.toFixed(1)} dB, tilt ${word.tilt.toFixed(1)} dB/octave`
+      : hasWeight
+        ? `H1-H2 ${weight.toFixed(1)} dB`
+        : `tilt ${Number.isFinite(word.tilt) ? word.tilt.toFixed(1) : '?'} dB/octave`;
+    if (enough && heavyWeight && (darkerTilt || (Number.isFinite(word.tilt) && word.tilt < -6))) {
+      addFlag(flags, 'heavy', 0.78, weightEvidence);
+      if (flags.some(flag => flag.issue === 'drop') && !flags.some(flag => flag.issue === 'chesty')) {
+        addFlag(flags, 'chesty', 0.7, 'darker weight on the dropped word');
+      }
+    } else if (enough && !lightWeight && flags.some(flag => flag.issue === 'drop') && darkerTilt) {
+      addFlag(flags, 'heavy', 0.74, `${weightEvidence}, heavier than the phrase`);
       if (!flags.some(flag => flag.issue === 'chesty')) addFlag(flags, 'chesty', 0.7, 'darker weight on the dropped word');
-    } else if (enough && Number.isFinite(word.tilt) && word.tilt < -8.5 && Number.isFinite(phraseTilt) && word.tilt < phraseTilt - 1.4) {
-      addFlag(flags, 'heavy', 0.7, `tilt ${word.tilt.toFixed(1)} dB/octave`);
+    } else if (enough && steepTilt && (!hasWeight || weight < 0)) {
+      addFlag(flags, 'heavy', 0.7, weightEvidence);
     }
     const finalWord = index === measured.length - 1 || word.text === '-tte';
     if (!smoothFall && word.voiced >= 2 && Number.isFinite(word.hz) && word.hz < 160 && word.fryPeak >= 0.7 && (finalWord || word.fry >= 0.4)) {
@@ -657,7 +696,8 @@ export function composeFeedback({ words = [], tooNoisy = false, previous = null,
   if (!best) {
     const improved = cleared.find(item => item.word && item.heard !== false);
     if (improved) {
-      return { text: fillWord(IMPROVED(cursor), improved.word), issue: 'held', word: improved.word, cursor: cursor + 1, spoken: false, detail: '', delta: '' };
+      const text = fillWord(IMPROVED(cursor), improved.word);
+      return { text, issue: 'held', word: improved.word, cursor: cursor + 1, spoken: Boolean(text), detail: '', delta: '' };
     }
     return { text: '', issue: 'held', word: '', cursor: cursor + 1, spoken: false, detail: '', delta: '' };
   }
@@ -993,17 +1033,79 @@ function isPromptReading(said, prompt) {
 }
 
 const VOICE_REQUESTS = [
-  { voice: PRACTICE_VOICE, phrases: ['practice voice', 'easier voice', 'easier practice', 'brighter voice', 'the practice voice'] },
-  { voice: COACH_VOICE, phrases: ['main voice', 'aurora', 'back to aurora', 'the main voice', 'main coach voice'] }
+  { voice: PRACTICE_VOICE, phrases: ['practice voice', 'easier voice', 'easier practice', 'brighter voice', 'the practice voice', 'bella', 'use bella', 'use the practice voice'] },
+  { voice: COACH_VOICE, phrases: ['main voice', 'aurora', 'back to aurora', 'the main voice', 'main coach voice', 'use aurora', 'use the main voice'] }
 ];
+const VOICE_TOGGLES = new Set(['switch voice', 'change voice', 'other voice', 'switch the voice', 'change the voice']);
 
-/** A whole utterance that asks to change the coach voice. The current line stays put. */
-export function matchVoiceRequest(text, { prompt = '' } = {}) {
+/**
+ * A short utterance that asks to change the coach voice. A practice sentence
+ * that merely contains "bella" or "aurora" is not a switch. The current line stays put.
+ */
+export function matchVoiceRequest(text, { prompt = '', voice = COACH_VOICE } = {}) {
   const normalized = normalizeCommandText(text);
   if (!normalized || isPromptReading(normalized, prompt)) return null;
+  const rawWords = normalized.split(' ').filter(Boolean);
+  if (rawWords.length > 6) return null;
   const options = commandCandidates(normalized);
+  for (const option of options) {
+    if (VOICE_TOGGLES.has(option)) return voice === PRACTICE_VOICE ? COACH_VOICE : PRACTICE_VOICE;
+  }
   const found = VOICE_REQUESTS.find(request => [...options].some(option => request.phrases.includes(option)));
   return found ? found.voice : null;
+}
+
+export const MAX_WORD_TRIES = 5;
+export const MAX_DRILL_WORDS = 2;
+const LOCAL_DRILL_ISSUES = new Set(['drop', 'chesty', 'heavy', 'fry', 'strain', 'dark', 'low', 'breath', 'high', 'misread']);
+const WORD_GRADE_ISSUES = new Set(['drop', 'chesty', 'heavy', 'fry', 'strain', 'dark', 'low', 'high']);
+
+/** Words a phrase miss can drill, worst first. Flat, quiet, and fast stay on the whole phrase. */
+export function localizedDrillWords(measured = [], { limit = MAX_DRILL_WORDS } = {}) {
+  const ranked = [];
+  for (const word of Array.isArray(measured) ? measured : []) {
+    const local = (word?.flags || []).filter(flag => flag.speak && LOCAL_DRILL_ISSUES.has(flag.issue));
+    if (!word?.text || !local.length) continue;
+    const score = Math.max(...local.map(flag => Number(flag.confidence) || 0));
+    ranked.push({ text: String(word.text), score });
+  }
+  ranked.sort((a, b) => b.score - a.score || a.text.localeCompare(b.text));
+  const seen = new Set();
+  const words = [];
+  for (const row of ranked) {
+    const key = row.text.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push(row.text);
+    if (words.length >= limit) break;
+  }
+  return words;
+}
+
+/** One word passes when the transcript is that word and the weight, resonance, pitch, and fry checks stay quiet. */
+export function gradeWordTake({ words = [], transcript = '', expected = '' } = {}) {
+  const want = normalizeCommandText(expected);
+  const saidWords = normalizeCommandText(transcript).split(' ').filter(Boolean);
+  const match = Boolean(want) && saidWords.includes(want);
+  const flagged = (Array.isArray(words) ? words : []).some(word =>
+    (word?.flags || []).some(flag => flag.speak && WORD_GRADE_ISSUES.has(flag.issue))
+  );
+  return { passed: match && !flagged, match, flagged };
+}
+
+/** Start and end, in seconds, when a timing list already marks the model word. */
+export function clipSliceForWord(timings, word) {
+  const want = normalizeCommandText(word);
+  if (!want) return null;
+  for (const row of Array.isArray(timings) ? timings : []) {
+    const text = normalizeCommandText(row?.text || row?.word || '');
+    if (text !== want) continue;
+    const start = Number(row.start);
+    const end = Number(row.end);
+    if (!Number.isFinite(start) || !Number.isFinite(end) || end <= start) return null;
+    return { start, end };
+  }
+  return null;
 }
 
 /**
@@ -1053,11 +1155,15 @@ export function createCoachSession({
   practice = 'phrases'
 } = {}) {
   const sessionId = id || `coach-${now}`;
-  let mode = practice === 'conversation' ? 'conversation' : practice === 'japanese' ? 'japanese' : 'lines';
-  const drilled = () => mode === 'lines' || mode === 'japanese';
+  let mode = practice === 'conversation' ? 'conversation' : 'lines';
+  const drilled = () => mode === 'lines';
   let questionIndex = 0;
   let lineIndex = 0;
   let lineAttempts = 0;
+  let resumeIndex = null;
+  const revisitQueue = [];
+  const revisited = new Set();
+  let wordDrill = null;
   let paused = false;
   let stopped = false;
   let cursor = 0;
@@ -1075,6 +1181,12 @@ export function createCoachSession({
   let soundHz = 0;
   let soundDb = 0;
   let soundTakes = 0;
+  let soundF2 = 0;
+  let soundF2N = 0;
+  let soundH1 = 0;
+  let soundH1N = 0;
+  let soundTilt = 0;
+  let soundTiltN = 0;
 
   function prompt() {
     if (mode === 'free') return '';
@@ -1091,7 +1203,10 @@ export function createCoachSession({
   function currentRecord() {
     let record = phraseRecords.find(item => item.lineIndex === lineIndex && !item.closed);
     if (!record) {
-      record = { lineIndex, prompt: prompt(), attempts: 0, achieved: false, closed: false, words: [] };
+      record = {
+        lineIndex, prompt: prompt(), attempts: 0, sitting: 0, achieved: false, closed: false,
+        words: [], issues: [], priorWords: [], drilled: [], revisit: false, queued: false
+      };
       phraseRecords.push(record);
     }
     return record;
@@ -1100,6 +1215,24 @@ export function createCoachSession({
   function closeCurrent() {
     const record = phraseRecords.find(item => item.lineIndex === lineIndex && !item.closed);
     if (record) record.closed = true;
+  }
+
+  function openRevisit(queueIndex, resumeAt) {
+    const due = revisitQueue.splice(queueIndex, 1)[0];
+    if (!due) return '';
+    revisited.add(due.index);
+    if (resumeIndex == null) resumeIndex = resumeAt;
+    const record = phraseRecords.find(item => item.lineIndex === due.index);
+    if (record) {
+      record.closed = false;
+      record.revisit = true;
+      record.sitting = 0;
+      record.issues = [];
+    }
+    lineIndex = due.index;
+    lineAttempts = 0;
+    wordDrill = null;
+    return prompt();
   }
 
   function remember(entry) {
@@ -1168,7 +1301,37 @@ export function createCoachSession({
     if (soundTakes > 0) {
       const hz = savedTenth(soundHz / soundTakes, SOUND_HZ_MIN, SOUND_HZ_MAX);
       const db = savedTenth(soundDb / soundTakes, SOUND_DB_MIN, SOUND_DB_MAX);
-      if (hz != null && db != null) wrap.sound = { hz, db, takes: soundTakes };
+      if (hz != null && db != null) {
+        const sound = { hz, db, takes: soundTakes };
+        const f2 = soundF2N ? savedTenth(soundF2 / soundF2N, SOUND_F2_MIN, SOUND_F2_MAX) : null;
+        const h1h2 = soundH1N ? savedTenth(soundH1 / soundH1N, SOUND_H1_MIN, SOUND_H1_MAX) : null;
+        const tilt = soundTiltN ? savedTenth(soundTilt / soundTiltN, SOUND_TILT_MIN, SOUND_TILT_MAX) : null;
+        if (f2 != null) sound.f2 = f2;
+        if (h1h2 != null) sound.h1h2 = h1h2;
+        if (tilt != null) sound.tilt = tilt;
+        wrap.sound = sound;
+      }
+    }
+    for (const phrase of attempted) {
+      for (const drill of phrase.drilled || []) {
+        const text = plain(drill.word, 32);
+        if (!text) continue;
+        const fixed = Boolean(drill.fixed);
+        let matched = false;
+        for (const row of wrap.problems) {
+          if (row.word.toLowerCase() !== text.toLowerCase()) continue;
+          row.fixed = fixed;
+          matched = true;
+        }
+        if (!matched && wrap.problems.length < HARD_WORD_CAP) {
+          wrap.problems.push({
+            word: text,
+            phonetics: fixed ? 'Fixed in word practice' : 'Still off after word practice',
+            count: Math.max(1, drill.tries || 1),
+            fixed
+          });
+        }
+      }
     }
     return wrap;
   }
@@ -1223,7 +1386,8 @@ export function createCoachSession({
     status() {
       return {
         paused, stopped, mode, lineIndex, cursor, phraseCount, phrases: phrases.length,
-        lineAttempts, lineCount: lines.length, exhausted: exhausted()
+        lineAttempts, lineCount: lines.length, exhausted: exhausted(),
+        wordDrill: wordDrill ? wordDrill.words[wordDrill.index] || '' : ''
       };
     },
     noteAnalysis(result, { transcript = '', at = Date.now() } = {}) {
@@ -1240,15 +1404,17 @@ export function createCoachSession({
         if ((drilled() || mode === 'conversation') && !exhausted()) {
           const record = currentRecord();
           record.attempts += 1;
-          lineAttempts = record.attempts;
+          record.sitting += 1;
+          lineAttempts = record.sitting;
           attempts = lineAttempts;
           counted = true;
         }
         return { ignored: true, events: [], attempts, counted };
       }
       phraseCount += 1;
-      const passed = !result.feedback?.spoken && !result.tooNoisy;
-      coachedPhrases += result.feedback?.spoken ? 1 : 0;
+      const heldPraise = result.feedback?.issue === 'held' && Boolean(result.feedback?.text);
+      const passed = !result.tooNoisy && (!result.feedback?.spoken || heldPraise);
+      coachedPhrases += result.feedback?.spoken && !heldPraise ? 1 : 0;
       if (passed) cleanPhrases += 1;
       recomputeCue();
       cursor = result.feedback?.cursor ?? cursor + 1;
@@ -1266,8 +1432,14 @@ export function createCoachSession({
       };
       const record = currentRecord();
       record.attempts += 1;
-      lineAttempts = record.attempts;
+      record.sitting += 1;
+      lineAttempts = record.sitting;
       if (passed) record.achieved = true;
+      record.priorWords = (result.words || []).map(word => ({
+        text: word.text,
+        heard: word.heard,
+        flags: (word.flags || []).filter(flag => flag.speak).map(flag => ({ issue: flag.issue, speak: true }))
+      }));
       // No transcript means the slices are only a measuring stand-in ("that"), not words she said.
       if (!(mode === 'conversation' && !heard)) {
         for (const word of entry.words) {
@@ -1276,6 +1448,7 @@ export function createCoachSession({
       }
       const noteIssue = result.feedback?.issue;
       if (result.feedback?.spoken && noteIssue && noteIssue !== 'noisy' && noteIssue !== 'held') {
+        record.issues.push(noteIssue);
         record.note = {
           phrase: plain(prompt() || result.feedback.word || '', 120),
           issue: plain(noteIssue, 16),
@@ -1289,6 +1462,9 @@ export function createCoachSession({
           soundHz += sample.hz;
           soundDb += sample.db;
           soundTakes += 1;
+          if (sample.f2 != null) { soundF2 += sample.f2; soundF2N += 1; }
+          if (sample.h1h2 != null) { soundH1 += sample.h1h2; soundH1N += 1; }
+          if (sample.tilt != null) { soundTilt += sample.tilt; soundTiltN += 1; }
         }
       }
       remember(entry);
@@ -1300,16 +1476,42 @@ export function createCoachSession({
       }
       return { events, entry };
     },
-    // A Japanese repeat of a different sentence is not a pass. The attempt
-    // already counted. This only clears the achieved flag that acoustic pass set.
-    clearAchievement() {
+    priorWords() {
       const record = phraseRecords.find(item => item.lineIndex === lineIndex && !item.closed);
-      if (!record?.achieved) return false;
-      record.achieved = false;
-      if (cleanPhrases > 0) cleanPhrases -= 1;
-      recomputeCue();
-      summary = spokenSummary();
-      return true;
+      return record?.priorWords || [];
+    },
+    wordDrillStatus() {
+      if (!wordDrill) return null;
+      const word = wordDrill.words[wordDrill.index] || '';
+      if (!word) return null;
+      return { word, tries: wordDrill.tries, index: wordDrill.index, total: wordDrill.words.length };
+    },
+    beginWordDrill(list) {
+      if (mode !== 'lines' || wordDrill) return null;
+      const words = (Array.isArray(list) ? list : []).map(item => String(item || '').trim()).filter(Boolean).slice(0, MAX_DRILL_WORDS);
+      if (!words.length) return null;
+      wordDrill = { words, index: 0, tries: 0, fixed: [], open: [] };
+      return words[0];
+    },
+    // A word-drill take is not a phrase try. Five misses return to the sentence.
+    noteWord({ passed = false } = {}) {
+      if (!wordDrill) return null;
+      const word = wordDrill.words[wordDrill.index];
+      wordDrill.tries += 1;
+      const tries = wordDrill.tries;
+      if (!passed && tries < MAX_WORD_TRIES) return { word, resume: false, tries };
+      const record = phraseRecords.find(item => item.lineIndex === lineIndex && !item.closed);
+      if (record) record.drilled.push({ word, fixed: Boolean(passed), tries });
+      if (passed) wordDrill.fixed.push(word);
+      else wordDrill.open.push(word);
+      wordDrill.index += 1;
+      wordDrill.tries = 0;
+      if (wordDrill.index < wordDrill.words.length) {
+        return { word: wordDrill.words[wordDrill.index], resume: false, tries: 0 };
+      }
+      const done = { resume: true, fixed: wordDrill.fixed.slice(), open: wordDrill.open.slice() };
+      wordDrill = null;
+      return done;
     },
     advance() {
       if (mode === 'conversation') {
@@ -1319,9 +1521,29 @@ export function createCoachSession({
         lineAttempts = 0;
         return prompt();
       }
-      if (!drilled() || !lines.length || lineIndex >= lines.length) return '';
+      if (!drilled() || !lines.length) return '';
+      wordDrill = null;
+      const leaving = lineIndex;
+      const record = phraseRecords.find(item => item.lineIndex === leaving && !item.closed);
+      if (record && !record.achieved && record.sitting >= MAX_PHRASE_ATTEMPTS && !record.revisit && !record.queued && !revisited.has(leaving)) {
+        revisitQueue.push({ index: leaving, wait: 4 });
+        record.queued = true;
+      }
       closeCurrent();
-      lineIndex += 1;
+      for (const item of revisitQueue) {
+        if (item.index !== leaving) item.wait -= 1;
+      }
+      const dueAt = revisitQueue.findIndex(item => item.wait <= 0);
+      if (dueAt >= 0) return openRevisit(dueAt, leaving + 1);
+      const next = resumeIndex != null ? resumeIndex : leaving + 1;
+      resumeIndex = null;
+      if (next >= lines.length) {
+        if (revisitQueue.length) return openRevisit(0, lines.length);
+        lineIndex = lines.length;
+        lineAttempts = 0;
+        return '';
+      }
+      lineIndex = next;
       lineAttempts = 0;
       return prompt();
     },
@@ -1346,6 +1568,12 @@ export function createCoachSession({
         if (stopped) return { type: 'stop', say: '', entry: null };
         stopped = true;
         paused = true;
+        if (wordDrill && wordDrill.tries > 0) {
+          const record = phraseRecords.find(item => item.lineIndex === lineIndex && !item.closed);
+          const word = wordDrill.words[wordDrill.index];
+          if (record && word) record.drilled.push({ word, fixed: false, tries: wordDrill.tries });
+        }
+        wordDrill = null;
         closeCurrent();
         const entry = logEntry(at, { ended: true });
         pendingSaves.push(entry);
@@ -1367,12 +1595,13 @@ export function createCoachSession({
       if (name === 'repeat') return { type: 'repeat', say: prompt() || 'Say that once more.' };
       if (name === 'summary') return { type: 'summary', say: spokenSummary() };
       if (name === 'free') {
-        if (mode === 'conversation' || mode === 'japanese') return { type: 'free', say: prompt() };
+        if (mode === 'conversation') return { type: 'free', say: prompt() };
         mode = 'free';
+        wordDrill = null;
         return { type: 'free', say: 'Free talk. I will coach whatever you say. Say lines when you want the prompts back.' };
       }
       if (name === 'lines') {
-        if (mode === 'conversation' || mode === 'japanese') return { type: 'lines', say: prompt() };
+        if (mode === 'conversation') return { type: 'lines', say: prompt() };
         mode = 'lines';
         return { type: 'lines', say: prompt() || 'Back to lines.' };
       }

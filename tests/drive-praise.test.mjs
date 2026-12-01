@@ -173,7 +173,9 @@ test('a clean take praises before the next phrase, and a miss does not', () => {
     at: 1000
   });
   assert.equal(missed.praise || '', '');
-  assert.match(missed.feedbackText, /morning/i);
+  assert.equal(missed.type, 'word');
+  assert.equal(missed.follow, 'morning');
+  assert.match(missed.showSub, /Word practice: morning/);
 
   const source = readFileSync(new URL('../drive-ui.js', import.meta.url), 'utf8');
   const judge = source.slice(source.indexOf('async function judgeTurn'), source.indexOf('function pushCaptured'));
