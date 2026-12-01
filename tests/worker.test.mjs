@@ -184,6 +184,35 @@ test('accounts, sessions, persistence, isolation, conflicts, and input protectio
     const japaneseRound = (await (await call('/api/state', 'GET', undefined, signedIn)).json()).state.driveLog[1];
     assert.equal(japaneseRound.coach.mode, 'japanese');
     assert.equal(japaneseRound.coach.phrases[0].prompt, '水を飲みます。');
+    const weighted = {
+      ...sounded,
+      id: 'coach-weight',
+      coach: { ...sounded.coach, wrap: { ...sounded.coach.wrap, sound: { hz: 170, db: -13, takes: 2, f2: 1750.2, h1h2: -4.44, tilt: -6.2, f2bogus: 9 } } }
+    };
+    assert.equal((await call('/api/state', 'PUT', { state: { ...enriched, driveLog: [driveEntry, weighted] }, version: 13 }, signedIn)).status, 200);
+    const weightRound = (await (await call('/api/state', 'GET', undefined, signedIn)).json()).state.driveLog[1];
+    assert.deepEqual(weightRound.coach.wrap.sound, { hz: 170, db: -13, takes: 2, f2: 1750.2, h1h2: -4.4, tilt: -6.2 });
+    const wild = { ...weighted, id: 'coach-wild', coach: { ...weighted.coach, wrap: { ...weighted.coach.wrap, sound: { hz: 170, db: -13, takes: 1, f2: 90000, h1h2: -80 } } } };
+    assert.equal((await call('/api/state', 'PUT', { state: { ...enriched, driveLog: [driveEntry, wild] }, version: 14 }, signedIn)).status, 200);
+    const wildRound = (await (await call('/api/state', 'GET', undefined, signedIn)).json()).state.driveLog[1];
+    assert.deepEqual(wildRound.coach.wrap.sound, { hz: 170, db: -13, takes: 1 });
+    const drilled = {
+      ...weighted,
+      id: 'coach-drilled',
+      coach: { ...weighted.coach, wrap: { ...weighted.coach.wrap, problems: [{ word: 'need', phonetics: 'Fixed in word practice', count: 1, fixed: true }] } }
+    };
+    assert.equal((await call('/api/state', 'PUT', { state: { ...enriched, driveLog: [driveEntry, drilled] }, version: 15 }, signedIn)).status, 200);
+    const drilledRound = (await (await call('/api/state', 'GET', undefined, signedIn)).json()).state.driveLog[1];
+    assert.equal(drilledRound.coach.wrap.problems[0].fixed, true);
+    const attemptState = {
+      ...enriched,
+      attempts: [{ ...enriched.attempts[0], id: 'weight-attempt', raw: { pitch: 170, brightness: -13, f2: 1800, h1h2: 99, tilt: -4 } }]
+    };
+    assert.equal((await call('/api/state', 'PUT', { state: attemptState, version: 16 }, signedIn)).status, 200);
+    const attemptRound = (await (await call('/api/state', 'GET', undefined, signedIn)).json()).state.attempts.find(item => item.id === 'weight-attempt');
+    assert.equal(attemptRound.raw.f2, 1800);
+    assert.equal(attemptRound.raw.tilt, -4);
+    assert.equal(attemptRound.raw.h1h2, undefined);
     const marked = {
       ...noted,
       coach: { ...noted.coach, wrap: { ...noted.coach.wrap, notes: [{ phrase: 'morning', issue: 'low', detail: 'bad <b>', delta: '1' }] } }

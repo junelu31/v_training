@@ -1,8 +1,11 @@
 import { baselineBlendWeight, baselineRelativeScore, blendOverall, describePitchDelta, spectralBalance, scoreBand, validatedOverall } from './voice-metrics.js';
-import { baselineReferences, dayOf, driveHistoryExtras, escapeHtml, keepDriveLog, localDayKey, mergeState, normalizeState, selectDrive, shouldPauseForComfort, stableState, streakFromDayKeys, timedWordsFromCloud, trimHistory, weeklyTrend, weeklyTrendHtml } from './client-logic.js';
+import { baselineReferences, dayCount, dayOf, driveHistoryExtras, escapeHtml, keepDriveLog, localDayKey, mergeState, normalizeState, selectDrive, shouldPauseForComfort, stableState, streakFromDayKeys, timedWordsFromCloud, trimHistory, weeklyTrend, weeklyTrendHtml } from './client-logic.js';
+import { analyzePcm, estimatePitch as driveEstimatePitch, highpass, resampleLinear, voicedSummary, SAMPLE_RATE as DRIVE_RATE } from './drive-dsp.js';
 import { phraseDifficulty, orderPracticePhrases } from './drive-coach.js';
-import { mountDriveCoach } from './drive-ui.js';
+import { mountDriveCoach, requestDriveAutostart } from './drive-ui.js';
+import { parseDriveStart, stripDriveStart } from './drive-launch.js';
 import { readBreathCue, writeBreathCue } from './drive-breath.js';
+import { readPitchLane, writePitchLane } from './drive-pitch-lane.js';
 
 const STORAGE_KEY = 'lilt.voice.v1';
 const DB_NAME = 'lilt-recordings';
@@ -28,7 +31,14 @@ let account = null, stateVersion = 0, syncQueue = Promise.resolve(), syncFailed 
 let authMode = 'login';
 let activeLesson = lessons[0];
 let activeActivityId = null;
-let mediaStream, audioContext, analyser, sourceNode, recorder, animationFrame, speechRecognition;
+let mediaStream, audioContext, analyser, sourceNode, recorder, animationFrame, speechRecognition, practiceProcessor;
+let practiceChunks = [];
+let practicePcm = null;
+let practiceRate = 48000;
+const pendingDriveStart = parseDriveStart(globalThis.location || {});
+if (pendingDriveStart && globalThis.history?.replaceState && globalThis.location) {
+  history.replaceState(null, '', stripDriveStart(location.href));
+}
 let chunks = [], samples = [], currentBlob = null, currentResult = null, transcript = '';
 let cloudTranscript = '', wordAnalysis = null;
 let analysisStats = { frames:0, audibleFrames:0, peakRms:0 };
@@ -134,6 +144,7 @@ async function enterApp(user){
   }
   init();el('accountEmail').textContent=account.email;
   el('authScreen').hidden=true;el('appShell').hidden=false;
+  if (pendingDriveStart) { showView('drive'); requestDriveAutostart(); }
   el('importLocal').hidden=!localStorage.getItem(STORAGE_KEY);
   syncMessage(dirty?'Saving…':'Saved to your account');
   if(dirty)persist({immediate:true});
@@ -364,6 +375,8 @@ async function startRecording(){
     mediaStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
     audioContext=new (window.AudioContext||window.webkitAudioContext)(); await audioContext.resume(); analyser=audioContext.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=.25;
     sourceNode=audioContext.createMediaStreamSource(mediaStream); sourceNode.connect(analyser); chunks=[];samples=[];transcript='';
+    practiceChunks=[]; practicePcm=null; practiceRate=audioContext.sampleRate||48000;
+    attachPracticeCapture();
     analysisStats={frames:0,audibleFrames:0,peakRms:0}; recordingDurationSeconds=0;
     recorder=new MediaRecorder(mediaStream);
     recorder.onstart=()=>{recordingStartedAt=performance.now()};
@@ -382,6 +395,9 @@ async function startRecording(){
 
 function stopRecording(){
   recordingDurationSeconds=Math.max(1,Math.round((performance.now()-recordingStartedAt)/1000));
+  practicePcm=concatPracticePcm();
+  practiceRate=audioContext?.sampleRate||practiceRate;
+  if(practiceProcessor){ try{ practiceProcessor.disconnect(); }catch{} practiceProcessor.onaudioprocess=null; practiceProcessor=null; }
   if(recorder?.state==='recording') recorder.stop();
   try{ if(recognitionStatus.state==='starting'||recognitionStatus.state==='listening')speechRecognition?.stop?.() }catch{}
   cancelAnimationFrame(animationFrame); mediaStream?.getTracks().forEach(t=>t.stop()); audioContext?.close(); el('recordButton').classList.remove('recording'); el('recordButton').querySelector('b').textContent='Start recording'; el('liveChip').style.display='none';
@@ -425,25 +441,37 @@ function drawAndAnalyze(){
   updateLiveMeters(); drawWave(time); animationFrame=requestAnimationFrame(drawAndAnalyze);
 }
 
+function concatPracticePcm(){
+  let total=0; for(const chunk of practiceChunks) total+=chunk.length;
+  const out=new Float32Array(total); let offset=0;
+  for(const chunk of practiceChunks){ out.set(chunk, offset); offset+=chunk.length; }
+  return out;
+}
+function attachPracticeCapture(){
+  if(!audioContext?.createScriptProcessor||!sourceNode) return;
+  practiceProcessor=audioContext.createScriptProcessor(2048,1,1);
+  practiceProcessor.onaudioprocess=event=>{
+    const input=event.inputBuffer.getChannelData(0);
+    practiceChunks.push(new Float32Array(input));
+    const output=event.outputBuffer.getChannelData(0);
+    output.fill(0);
+  };
+  sourceNode.connect(practiceProcessor);
+  const sink=audioContext.createGain(); sink.gain.value=0; practiceProcessor.connect(sink); sink.connect(audioContext.destination);
+}
 function estimatePitch(buf,sr){
-  const mean=buf.reduce((sum,value)=>sum+value,0)/buf.length;
-  const centered=new Float32Array(buf.length); let energy=0;
-  for(let i=0;i<buf.length;i++){centered[i]=buf[i]-mean;energy+=centered[i]*centered[i]}
-  const rms=Math.sqrt(energy/buf.length); if(rms<.003)return {hz:-1,confidence:0,rms};
-  const minLag=Math.floor(sr/550),maxLag=Math.min(Math.floor(sr/65),Math.floor(buf.length/2));
-  const correlations=new Float32Array(maxLag+1); let bestLag=-1,bestScore=0;
-  for(let lag=minLag;lag<=maxLag;lag++){
-    let cross=0,left=0,right=0;
-    for(let i=0;i<buf.length-lag;i++){const a=centered[i],b=centered[i+lag];cross+=a*b;left+=a*a;right+=b*b}
-    const score=left&&right?cross/Math.sqrt(left*right):0; correlations[lag]=score;
-    if(score>bestScore){bestScore=score;bestLag=lag}
-  }
-  if(bestLag<0||bestScore<.45)return {hz:-1,confidence:bestScore,rms};
-  const cutoff=Math.max(.45,bestScore*.9);
-  for(let lag=minLag+1;lag<maxLag;lag++)if(correlations[lag]>=cutoff&&correlations[lag]>=correlations[lag-1]&&correlations[lag]>=correlations[lag+1]){bestLag=lag;bestScore=correlations[lag];break}
-  const before=correlations[bestLag-1]||bestScore,after=correlations[bestLag+1]||bestScore,denom=before-2*bestScore+after;
-  const refinedLag=bestLag+(denom?0.5*(before-after)/denom:0);
-  return {hz:sr/refinedLag,confidence:bestScore,rms};
+  const filtered=highpass(buf,sr,85);
+  const estimate=driveEstimatePitch(filtered,sr);
+  if(!Number.isFinite(estimate.hz)) return {hz:-1,confidence:estimate.confidence||0,rms:estimate.rms||0};
+  return {hz:estimate.hz,confidence:estimate.confidence,rms:estimate.rms};
+}
+function practiceFrameSummary(){
+  if(!practicePcm||practicePcm.length<DRIVE_RATE/2) return null;
+  const pcm=practiceRate===DRIVE_RATE?practicePcm:resampleLinear(practicePcm,practiceRate,DRIVE_RATE);
+  const analysis=analyzePcm(pcm,DRIVE_RATE,{octave:true});
+  const summary=voicedSummary(analysis.frames);
+  if(!summary.voiced||summary.voiced<4) return null;
+  return {summary, frames:analysis.frames.filter(frame=>frame.voiced)};
 }
 function median(a){if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=Math.floor(s.length/2);return s.length%2?s[m]:(s[m-1]+s[m])/2}
 function percentile(a,p){if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y);return s[Math.floor((s.length-1)*p)]}
@@ -461,7 +489,8 @@ function drawWave(data){
 
 function rangeCoverage(values,range){return values.length?Math.round(values.filter(v=>v>=range[0]&&v<=range[1]).length/values.length*100):0}
 function analyzeAttempt(){
-  const p=presets[state.goal],pitches=samples.map(s=>s.pitch),brights=samples.map(s=>s.bright),rmsValues=samples.map(s=>s.rms),confidences=samples.map(s=>s.confidence); const pitch=median(pitches),pitchFloor=percentile(pitches,.1),pitchCeiling=percentile(pitches,.9),brightness=median(brights),movement=semitones(pitchFloor,pitchCeiling);
+  const measured=practiceFrameSummary();
+  const p=presets[state.goal],pitches=(measured?measured.frames.map(frame=>frame.hz):samples.map(s=>s.pitch)),brights=(measured?measured.frames.map(frame=>frame.brightness).filter(Number.isFinite):samples.map(s=>s.bright)),rmsValues=samples.map(s=>s.rms),confidences=(measured?measured.frames.map(frame=>frame.confidence).filter(Number.isFinite):samples.map(s=>s.confidence)); const pitch=measured&&Number.isFinite(measured.summary.hz)?measured.summary.hz:median(pitches),pitchFloor=percentile(pitches,.1),pitchCeiling=percentile(pitches,.9),brightness=measured&&Number.isFinite(measured.summary.brightness)?measured.summary.brightness:median(brights),movement=semitones(pitchFloor,pitchCeiling);
   const pitchCoverage=rangeCoverage(pitches,p.pitch),spectralCoverage=rangeCoverage(brights,p.brightness);
   const pitchScore=scoreBand(pitch,p.pitch,45)*.65+pitchCoverage*.35,brightScore=scoreBand(brightness,p.brightness,6)*.65+spectralCoverage*.35,moveScore=scoreBand(movement,p.movement,5);
   const continuity=clamp(samples.length/Math.max(1,analysisStats.audibleFrames)*100,0,100),confidence=median(confidences),easeScore=clamp((confidence-.4)/.5*65+continuity*.35,0,92);
@@ -471,6 +500,11 @@ function analyzeAttempt(){
   const scores={pitch:Math.round(pitchScore),brightness:Math.round(brightScore),movement:Math.round(moveScore),ease:Math.round(easeScore)};
   const acousticOverall=Math.min(92,Math.round(Object.entries(p.weights).reduce((s,[k,w])=>s+scores[k]*w,0)));
   const raw={pitch:Math.round(pitch),pitchFloor:Math.round(pitchFloor),pitchCeiling:Math.round(pitchCeiling),pitchCoverage,brightness:+brightness.toFixed(1),brightnessCoverage:spectralCoverage,movement:+movement.toFixed(1),continuity:Math.round(continuity),confidence:+confidence.toFixed(2),endingShift:+endingShift.toFixed(1),volumeSpread:+volumeSpread.toFixed(1),pace};
+  if(measured){
+    if(Number.isFinite(measured.summary.f2)) raw.f2=Math.round(measured.summary.f2*10)/10;
+    if(Number.isFinite(measured.summary.h1h2)) raw.h1h2=Math.round(measured.summary.h1h2*10)/10;
+    if(Number.isFinite(measured.summary.tilt)) raw.tilt=Math.round(measured.summary.tilt*10)/10;
+  }
   const ranges={pitch:p.pitch,brightness:p.brightness,movement:p.movement};
   const refs=baselineReferences(state.attempts,{activityId:activeActivityId,lessonId:activeLesson.id});
   const dedicated=baselineAttempt();
@@ -517,7 +551,7 @@ function renderResults(r){
   const adjustments=buildAdjustments(r),p=presets[state.goal];el('scoreFeedback').textContent=adjustments[0].summary;
   el('coachAdjustments').innerHTML=adjustments.slice(0,3).map((item,index)=>`<div class="adjustment"><strong>${index+1}. ${item.title}</strong><p>${item.detail}</p></div>`).join('');
   const labels={pitch:['Pitch',`${r.raw.pitch} Hz median · ${r.raw.pitchCoverage}% in ${p.pitch[0]}–${p.pitch[1]} Hz target`],brightness:['Spectral balance',`${r.raw.brightness} dB pitch-aware proxy · ${r.raw.brightnessCoverage}% of voiced frames in target`],movement:['Movement',`${r.raw.movement} semitone 10–90% range · target ${p.movement[0]}–${p.movement[1]}`],ease:['Signal control',`${r.raw.continuity}% voiced continuity · ${Math.round(r.raw.confidence*100)}% pitch confidence`]};
-  const observations=[['Pitch floor',`${r.raw.pitchFloor} Hz`,r.raw.pitchFloor<p.pitch[0]?'Below target floor':'Within/above target floor'],['Pitch ceiling',`${r.raw.pitchCeiling} Hz`,'90th percentile'],['Phrase ending',`${r.raw.endingShift>0?'+':''}${r.raw.endingShift} st`,'Last fifth versus first fifth'],['Volume variation',`${r.raw.volumeSpread} dB`,'Informational; microphone-dependent'],['Clarity',r.clarity===null?'Not available':`${r.clarity}%`,r.clarity===null?'Browser transcript unavailable':'Phrase-word match'],['Pace',r.raw.pace===null?'Not available':`${r.raw.pace} wpm`,'Informational, not gender-scored']];
+  const observations=[['Pitch floor',`${r.raw.pitchFloor} Hz`,r.raw.pitchFloor<p.pitch[0]?'Below target floor':'Within/above target floor'],['Pitch ceiling',`${r.raw.pitchCeiling} Hz`,'90th percentile'],['Phrase ending',`${r.raw.endingShift>0?'+':''}${r.raw.endingShift} st`,'Last fifth versus first fifth'],['Volume variation',`${r.raw.volumeSpread} dB`,'Informational; microphone-dependent'],['Resonance',Number.isFinite(r.raw.f2)?`${Math.round(r.raw.f2)} Hz`:'Not saved','How forward the voice sits'],['Vocal weight',Number.isFinite(r.raw.h1h2)?`${r.raw.h1h2} dB`:'Not saved','A higher number is a lighter voice. Aurora sits near -5.9 dB.'],['Clarity',r.clarity===null?'Not available':`${r.clarity}%`,r.clarity===null?'Browser transcript unavailable':'Phrase-word match'],['Pace',r.raw.pace===null?'Not available':`${r.raw.pace} wpm`,'Informational, not gender-scored']];
   el('scoreBreakdown').innerHTML=Object.entries(r.scores).map(([k,v])=>`<div class="breakdown-row"><div class="breakdown-label"><span>${labels[k][0]}</span><b>${v}</b></div><div class="breakdown-bar"><i style="width:${v}%"></i></div><p>${labels[k][1]}</p></div>`).join('')+`<div class="observation-grid">${observations.map(o=>`<div class="observation"><span>${o[0]}</span><strong>${o[1]}</strong><small>${o[2]}</small></div>`).join('')}</div>`;
   el('comfortRating').value=3;el('alignmentRating').value=3;el('comfortOutput').textContent='3 / 5';el('alignmentOutput').textContent='3 / 5';el('listenerReview').value='';
   adoptBaseline=false; takeSaved=false; el('restPanel').hidden=true; el('saveContinueButton').disabled=false; el('continueAnyway').disabled=false;
@@ -740,7 +774,7 @@ function renderProgress(){
   const accountBlend=at.some(item=>item.baselineComparison?.source==='account');
   const phraseBlend=at.some(item=>item.baselineComparison);
   const averageDetail=accountBlend?'Goal band blended with your baseline':phraseBlend?'Includes change from an earlier take of the same phrase':'Distance to the goal band';
-  el('statGrid').innerHTML=[['Practice time',`${Math.floor(totalSec/60)+driveMin}m`,`${at.length} saved takes · ${driveMin} drive min`],['Course',`${progress.percent}%`,`${progress.done} of ${progress.total} activities`],['Current streak',`${calculateStreak()} days`,'Consistency over intensity'],['Average score',avg||'—',averageDetail],['From baseline',fromBaseline.value,fromBaseline.detail],['Average comfort',comfort==='\u2014'?comfort:`${comfort}/5`,'Your rating after each take'],['Sounds like me',alignment==='\u2014'?alignment:`${alignment}/5`,'Your alignment rating']].map(x=>`<div class="stat-card"><span>${escapeHtml(x[0])}</span><strong>${escapeHtml(String(x[1]))}</strong><small>${escapeHtml(x[2])}</small></div>`).join('');
+  el('statGrid').innerHTML=[['Practice time',`${Math.floor(totalSec/60)+driveMin}m`,`${at.length} saved takes · ${driveMin} drive min`],['Course',`${progress.percent}%`,`${progress.done} of ${progress.total} activities`],['Current streak',dayCount(calculateStreak()),'Consistency over intensity'],['Average score',avg||'—',averageDetail],['From baseline',fromBaseline.value,fromBaseline.detail],['Average comfort',comfort==='\u2014'?comfort:`${comfort}/5`,'Your rating after each take'],['Sounds like me',alignment==='\u2014'?alignment:`${alignment}/5`,'Your alignment rating']].map(x=>`<div class="stat-card"><span>${escapeHtml(x[0])}</span><strong>${escapeHtml(String(x[1]))}</strong><small>${escapeHtml(x[2])}</small></div>`).join('');
   const history=[...at.map(attempt=>({kind:'attempt',date:attempt.date,attempt})),...driveLogs().map(drive=>({kind:'drive',date:drive.date,drive}))].sort((a,b)=>new Date(b.date)-new Date(a.date)).slice(0,12);
   el('historyList').innerHTML=history.length?history.map(item=>{
     if(item.kind==='drive')return driveHistoryRow(item.drive);
@@ -748,7 +782,7 @@ function renderProgress(){
   }).join(''):'<p class="privacy-line">No saved attempts yet.</p>';
   document.querySelectorAll('[data-play-attempt]').forEach(button=>button.onclick=()=>playSavedAttempt(button.dataset.playAttempt));
   const trend=el('weeklyTrend');
-  if(trend) trend.innerHTML=weeklyTrendHtml(weeklyTrend({ driveLog: state.driveLog, attempts: state.attempts }));
+  if(trend) trend.innerHTML=weeklyTrendHtml(weeklyTrend({ driveLog: state.driveLog, attempts: state.attempts, baselineAttemptId: state.baselineAttemptId }));
   drawProgressChart();
 }
 function baselineProgressLabel(){
@@ -775,6 +809,8 @@ function renderSettings(){
   el('saveAudioToggle').checked=state.saveAudio;
   const breath=el('breathCueToggle');
   if(breath) breath.checked=readBreathCue(localStorage);
+  const pitchLane=el('pitchLaneToggle');
+  if(pitchLane) pitchLane.checked=readPitchLane(localStorage);
   el('presetCards').innerHTML=Object.entries(presets).map(([k,p])=>`<label class="preset-card ${k===state.goal?'active':''}"><input type="radio" name="preset" value="${k}" ${k===state.goal?'checked':''}><span><strong>${p.name}</strong><small>${p.description}</small></span></label>`).join('');
   document.querySelectorAll('input[name=preset]').forEach(r=>r.onchange=()=>setGoal(r.value));
 }
@@ -820,6 +856,11 @@ function bindEvents(){
   el('chartMetric').onchange=drawProgressChart;el('saveAudioToggle').onchange=e=>{state.saveAudio=e.target.checked;persist()};
   const breathToggle=el('breathCueToggle');
   if(breathToggle) breathToggle.onchange=e=>writeBreathCue(localStorage,e.target.checked);
+  const pitchLaneToggle=el('pitchLaneToggle');
+  if(pitchLaneToggle) pitchLaneToggle.onchange=e=>{
+    const on=writePitchLane(localStorage,e.target.checked);
+    window.__liltDriveCoach?.setPitchLane?.(on);
+  };
   el('exportData').onclick=()=>exportProgress();
   el('retrySync').onclick=async()=>{syncFailed=false;el('retrySync').disabled=true;try{await rebase()}catch{}await persist({immediate:true});el('retrySync').disabled=false};
   el('loadLatest').onclick=()=>{if(confirm('Discard pending changes on this device and load the latest saved progress? Export a backup in Settings first.')){localStorage.removeItem(pendingKey());location.reload()}};

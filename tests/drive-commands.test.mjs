@@ -134,10 +134,48 @@ test('practice voice and main voice switch the coach and leave the line alone', 
   const plan = planCoachTurn({ session, turn, heard: 'main voice', at: 1000, voice: PRACTICE_VOICE });
   assert.equal(plan.type, 'voice');
   assert.equal(plan.voice, COACH_VOICE);
+  assert.equal(plan.confirm, 'The coach is listening again.');
   assert.equal(plan.say, lines[0]);
   assert.equal(plan.feedbackText, '');
   assert.equal(session.prompt(), lines[0]);
   assert.equal(session.status().phraseCount, 0);
+  assert.equal(session.status().lineAttempts, 0);
+});
+
+test('voice commands match a short utterance and do not hijack a phrase or spend a try', () => {
+  assert.equal(matchVoiceRequest('Aurora'), COACH_VOICE);
+  assert.equal(matchVoiceRequest('use Aurora'), COACH_VOICE);
+  assert.equal(matchVoiceRequest('Bella'), PRACTICE_VOICE);
+  assert.equal(matchVoiceRequest('use Bella please'), PRACTICE_VOICE);
+  assert.equal(matchVoiceRequest('switch voice', { voice: COACH_VOICE }), PRACTICE_VOICE);
+  assert.equal(matchVoiceRequest('change voice', { voice: PRACTICE_VOICE }), COACH_VOICE);
+  assert.equal(matchVoiceRequest('other voice', { voice: COACH_VOICE }), PRACTICE_VOICE);
+  assert.equal(matchVoiceRequest('Bella is here early'), null);
+  assert.equal(matchVoiceRequest('I like aurora a lot today'), null);
+  assert.equal(matchVoiceRequest('practice voice', { prompt: 'practice voice' }), null);
+  const session = createCoachSession({ lines, now: 0, practice: 'conversation' });
+  session.noteAnalysis({
+    tooNoisy: false,
+    feedback: { spoken: true, text: 'low', issue: 'low' },
+    words: [{ text: 'answer', flags: [{ issue: 'low', speak: true }] }],
+    profile: { label: 'androgynous' }
+  }, { transcript: 'an answer', at: 1000 });
+  const before = session.status().lineAttempts;
+  const plan = planCoachTurn({
+    session,
+    turn: { tooNoisy: false, sampleRate: 16000, samples: new Float32Array(1600), hopVoicedMs: 800, frames: [] },
+    heard: 'main voice',
+    at: 2000,
+    voice: PRACTICE_VOICE
+  });
+  assert.equal(plan.type, 'voice');
+  assert.equal(plan.voice, COACH_VOICE);
+  assert.equal(session.status().lineAttempts, before);
+  assert.equal(session.status().phraseCount, 1);
+  const ui = readFileSync(new URL('../drive-ui.js', import.meta.url), 'utf8');
+  const judge = ui.slice(ui.indexOf('async function judgeTurn'), ui.indexOf('function pushCaptured'));
+  assert.ok(judge.indexOf('selectDriveVoice') < judge.indexOf('await speak(plan.say)'));
+  assert.match(judge, /plan\.confirm/);
 });
 
 test('a failed transcript coaches the take and does not invent a command', () => {

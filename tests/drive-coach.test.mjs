@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { analyzePcm, createTurnDetector, detectTurns, makeRoadNoise, mixAtSnr, synthesizeWords } from '../drive-dsp.js';
-import { classifyUtterance, composeFeedback, confusion, createCoachSession, joinIssueWords, matchCommand, profilePhrase, scoreFlags } from '../drive-coach.js';
+import { classifyUtterance, composeFeedback, confusion, createCoachSession, joinIssueWords, matchCommand, measureWords, profilePhrase, scoreFlags } from '../drive-coach.js';
 import { CUE_LIBRARY, PRACTICE_CUE_LIBRARY, cueLine } from '../drive-cues.js';
 import { COACH_VOICE, DRIVE_VOICES, PRACTICE_VOICE, readDriveVoice, writeDriveVoice } from '../drive-voice.js';
 import { PRACTICE_SESSION_LINES, sessionLine } from '../drive-session.js';
@@ -201,12 +201,37 @@ test('commands and the in-memory phrase cap, with no comfort or rest nag', () =>
   assert.equal(source.includes('You have been at this a while'), false);
 });
 
+test('heavy uses vocal weight, not only a darker tilt than the phrase', () => {
+  const frames = [];
+  const push = (partial, count) => {
+    for (let i = 0; i < count; i++) {
+      frames.push({
+        t: frames.length * 0.02, rms: 0.08, voiced: true, hz: 180, f2: 1800, f2Local: 1800,
+        tilt: partial.tilt, h1h2: partial.h1h2, brightness: -12, confidence: 0.9, fry: 0, unstable: false, vowel: true
+      });
+    }
+  };
+  push({ tilt: -9, h1h2: 6 }, 8);
+  push({ tilt: -10, h1h2: -9 }, 8);
+  const timings = [
+    { text: 'light', startIndex: 0, endIndex: 8 },
+    { text: 'heavy', startIndex: 8, endIndex: 16 }
+  ];
+  const measured = measureWords({ frames }, 'light heavy', goal, timings);
+  const light = measured.find(word => word.text === 'light');
+  const heavy = measured.find(word => word.text === 'heavy');
+  assert.equal(light.flags.some(flag => flag.issue === 'heavy' && flag.speak), false);
+  assert.equal(heavy.flags.some(flag => flag.issue === 'heavy' && flag.speak), true);
+  assert.match(heavy.flags.find(flag => flag.issue === 'heavy').evidence, /H1-H2/);
+});
+
 test('positive reinforcement changes after the same word improves', () => {
   const before = [{ text: 'please', flags: [{ issue: 'drop', speak: true }] }];
   const words = [{ text: 'please', voiced: 4, flags: [] }];
   const line = composeFeedback({ words, cursor: 1, cleared: [{ word: 'please', issue: 'drop' }] });
   assert.match(line.text, /please/i);
   assert.match(line.text, /closer to how I say it|moved toward my voice|held/i);
+  assert.equal(line.spoken, true);
 });
 
 test('the same issue names the first heard word, and the next take says something else', () => {

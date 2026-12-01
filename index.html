@@ -237,7 +237,6 @@
           <div class="drive-voice drive-modes" id="driveModes" role="group" aria-labelledby="driveModeLabel">
             <button type="button" data-drive-mode="phrases" aria-pressed="true"><b>Phrases</b><small>Repeat the lines, easiest first.</small></button>
             <button type="button" data-drive-mode="conversation" aria-pressed="false"><b>Conversation</b><small>Answer a short question in your own words.</small></button>
-            <button type="button" data-drive-mode="japanese" aria-pressed="false"><b>Japanese</b><small>Repeat one sentence, then its variations.</small></button>
           </div>
           <p class="kicker" id="driveVoiceLabel">VOICE TO MATCH</p>
           <div class="drive-voice" id="driveVoices" role="group" aria-labelledby="driveVoiceLabel"></div>
@@ -305,7 +304,7 @@
           <div class="settings-grid">
             <article class="settings-card"><span class="kicker">VOICE GOAL</span><h2>Choose a direction</h2><p>Presets are starting points. Tune them to your anatomy, comfort, culture, and expression.</p><div id="presetCards"></div></article>
             <article class="settings-card"><span class="kicker">PRIVACY &amp; DATA</span><h2>Your account, your progress</h2><label class="toggle-row"><span><b>Save audio with attempts</b><small>Uses IndexedDB in this browser; audio does not sync</small></span><input type="checkbox" id="saveAudioToggle" /></label><button class="secondary-button full" id="exportData">Export progress JSON</button><button class="secondary-button full" id="importLocal" hidden>Import previous browser progress</button><button class="secondary-button danger full" id="resetData">Reset account progress</button></article>
-            <article class="settings-card"><span class="kicker">DRIVE</span><h2>Before each phrase</h2><label class="toggle-row"><span><b>Breath in</b><small>A short intake on this device, then the phrase. It is not scored.</small></span><input type="checkbox" id="breathCueToggle" checked /></label></article>
+            <article class="settings-card"><span class="kicker">DRIVE</span><h2>Before each phrase</h2><label class="toggle-row"><span><b>Breath in</b><small>A short intake on this device, then the phrase. It is not scored.</small></span><input type="checkbox" id="breathCueToggle" checked /></label><label class="toggle-row"><span><b>Pitch and resonance focus</b><small>A match view while you speak. Off until you turn it on.</small></span><input type="checkbox" id="pitchLaneToggle" /></label></article>
             <article class="settings-card"><span class="kicker">PROMPT AUDIO</span><h2>Exact U.S. English line</h2><p>The play button speaks the displayed course line through your device’s speech engine so the words stay matched. Voice quality and availability vary by browser. Ramona’s official clips are optional character inspiration only; they do not read the course prompts.</p><div class="source-actions"><a href="https://www.youtube.com/watch?v=68OueL-Iv2o" target="_blank" rel="noreferrer">Netflix official Ramona clip ↗</a></div></article>
             <article class="settings-card safety"><span class="kicker">IMPORTANT</span><h2>This is practice support, not clinical care</h2><p>Microphones, rooms, accents, and health all change measurements. If voice use is painful or hoarseness lasts more than two weeks, consult a voice-specialized speech-language pathologist or ENT.</p></article>
           </div>
@@ -323,15 +322,17 @@
     </div>
 
     <video id="coachStayAwake" class="coach-stay-awake" muted playsinline webkit-playsinline loop preload="auto" src="stay-awake.mp4" aria-hidden="true"></video>
+    <button id="coachTapStart" class="coach-tap-start" type="button" hidden>Tap to start</button>
     <div id="coachOverlay" class="coach-overlay" hidden tabindex="-1">
       <p class="coach-kicker" id="coachKicker">DRIVE COACH</p>
+      <canvas id="coachPitchLane" class="coach-pitch-lane" hidden aria-label="Pitch and resonance match"></canvas>
       <h1 id="coachLine">Listening.</h1>
-      <p id="coachMeaning" class="coach-meaning" hidden></p>
       <p id="coachSub" class="coach-sub"></p>
       <div class="coach-level" aria-hidden="true"><span id="coachLevel"></span></div>
       <p id="coachHeard" class="coach-heard" aria-live="polite"></p>
       <p id="coachGuide" class="coach-guide">Switching apps pauses the coach until you come back.</p>
       <p id="coachProgress" class="coach-progress"></p>
+      <button class="coach-focus" id="coachFocus" type="button" aria-pressed="false">Focus</button>
       <button class="primary-button coach-voice-switch" id="coachVoiceSwitch" type="button">Switch to practice voice</button>
       <button class="primary-button coach-done" id="coachDone" type="button" hidden>Done talking</button>
       <button class="coach-end" id="coachEnd" type="button">End practice</button>

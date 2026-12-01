@@ -100,7 +100,7 @@ function validateState(state) {
   for (const item of state.completed) if (!item || typeof item.lesson !== 'string' || typeof item.date !== 'string') throw new HttpError(400, 'Invalid completion.');
   return {
     goal: state.goal,
-    attempts: state.attempts,
+    attempts: state.attempts.map(sanitizeAttempt),
     completed: state.completed,
     saveAudio: state.saveAudio,
     rate: state.rate,
@@ -154,7 +154,12 @@ function validateWrap(wrap) {
     if (typeof row.phonetics !== 'string' || !row.phonetics.trim() || row.phonetics.length > 240) throw new HttpError(400, 'Invalid drive log.');
     const tries = count(row.count, 500);
     if (tries < 1) throw new HttpError(400, 'Invalid drive log.');
-    return { word: row.word, phonetics: row.phonetics, count: tries };
+    const savedRow = { word: row.word, phonetics: row.phonetics, count: tries };
+    if (row.fixed != null) {
+      if (typeof row.fixed !== 'boolean') throw new HttpError(400, 'Invalid drive log.');
+      savedRow.fixed = row.fixed;
+    }
+    return savedRow;
   });
   const saved = { achieved, attempted, total, problems };
   const sound = validateSound(wrap.sound);
@@ -197,11 +202,36 @@ function validateSound(sound) {
     if (!Number.isFinite(value) || value < min || value > max) throw new HttpError(400, 'Invalid drive log.');
     return Math.round(value * 10) / 10;
   };
-  return {
+  const saved = {
     hz: tenth(sound.hz, 50, 500),
     db: tenth(sound.db, -60, 20),
     takes: count(sound.takes, 500)
   };
+  const optional = (key, min, max) => {
+    if (sound[key] == null || sound[key] === '') return;
+    const value = Number(sound[key]);
+    if (!Number.isFinite(value) || value < min || value > max) return;
+    saved[key] = Math.round(value * 10) / 10;
+  };
+  optional('f2', 400, 4000);
+  optional('h1h2', -40, 40);
+  optional('tilt', -40, 20);
+  return saved;
+}
+
+function sanitizeAttempt(attempt) {
+  if (!attempt || typeof attempt !== 'object' || !attempt.raw || typeof attempt.raw !== 'object' || Array.isArray(attempt.raw)) return attempt;
+  const raw = { ...attempt.raw };
+  const keep = (key, min, max) => {
+    if (raw[key] == null || raw[key] === '') return;
+    const value = Number(raw[key]);
+    if (!Number.isFinite(value) || value < min || value > max) delete raw[key];
+    else raw[key] = Math.round(value * 10) / 10;
+  };
+  keep('f2', 400, 4000);
+  keep('h1h2', -40, 40);
+  keep('tilt', -40, 20);
+  return { ...attempt, raw };
 }
 
 function validateCoach(entry) {
@@ -426,13 +456,7 @@ function wordsFromTranscript(output) {
   return { text, words: segmented };
 }
 
-function containsJapaneseScript(text) {
-  return /[\u3040-\u30ff\u4e00-\u9fff]/.test(String(text || ''));
-}
-
 async function speakLine(env, say) {
-  // Japanese lines are spoken on the device. Do not send them to an English voice.
-  if (containsJapaneseScript(say)) return null;
   try {
     // Dynamic lines are not baked. Deepgram Aura-2 "aurora" is the closest speaker
     // on this model: adult, American, feminine. Pre-baked clips stay xAI Aurora.
@@ -446,15 +470,11 @@ async function speakLine(env, say) {
   }
 }
 
-async function transcribeDrive(env, audio, { japanese = false } = {}) {
+async function transcribeDrive(env, audio) {
   try {
     // nova-3 takes the audio as { body, contentType }. A data: URL fails schema validation.
     const wav = Uint8Array.from(atob(audio.replace(/^data:[^,]*,/, '')), character => character.charCodeAt(0));
-    // English stays on the previous call, with no language field. Japanese listens in
-    // multi so the sentence can match and an English "end practice" still transcribes.
-    const novaInput = { audio: { body: new Blob([wav]).stream(), contentType: 'audio/wav' }, punctuate: true, smart_format: false };
-    if (japanese) novaInput.language = 'multi';
-    const nova = await env.AI.run('@cf/deepgram/nova-3', novaInput);
+    const nova = await env.AI.run('@cf/deepgram/nova-3', { audio: { body: new Blob([wav]).stream(), contentType: 'audio/wav' }, punctuate: true, smart_format: false });
     const parsed = wordsFromTranscript(nova);
     if (parsed.text) return { ...parsed, model: '@cf/deepgram/nova-3' };
   } catch (error) {
@@ -464,7 +484,7 @@ async function transcribeDrive(env, audio, { japanese = false } = {}) {
     const whisper = await env.AI.run('@cf/openai/whisper-large-v3-turbo', {
       audio,
       task: 'transcribe',
-      language: japanese ? 'ja' : 'en',
+      language: 'en',
       vad_filter: true
     });
     const parsed = wordsFromTranscript(whisper);
@@ -479,20 +499,16 @@ async function driveTurn(request, env, db, user) {
   const input = await body(request);
   const audio = typeof input?.audioBase64 === 'string' ? input.audioBase64 : '';
   const say = typeof input?.say === 'string' ? input.say.replace(/[<>]/g, '').slice(0, 280) : '';
-  const japanese = input?.lang === 'ja';
   if ((!audio && !say) || audio.length > 900000) throw new HttpError(400, 'Send a short WAV phrase.');
   if (!env.AI) throw new HttpError(503, 'Drive coach cloud models are not configured. On-device coaching still runs.');
   await limit(db, `drive:${user.id}`, 160);
   const started = Date.now();
   if (!audio) {
-    if (japanese || containsJapaneseScript(say)) {
-      return json({ transcript: '', words: [], sttModel: null, ear: null, earModel: null, speech: null, latencyMs: Date.now() - started });
-    }
     const speech = await speakLine(env, say);
     return json({ transcript: '', words: [], sttModel: null, ear: null, earModel: null, speech, latencyMs: Date.now() - started });
   }
   const audioUrl = audio.startsWith('data:') ? audio : `data:audio/wav;base64,${audio}`;
-  const transcribe = transcribeDrive(env, audio, { japanese });
+  const transcribe = transcribeDrive(env, audio);
   const ear = (async () => {
     try {
       const output = await env.AI.run('@cf/cloudflare/clef-omni', { model: 'clef-omni', state: {}, audio: [audioUrl], questions: DRIVE_QUESTIONS });

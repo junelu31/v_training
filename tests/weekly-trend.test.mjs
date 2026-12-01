@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCoachSession, takeSound } from '../drive-coach.js';
-import { isoWeekKey, weeklyTrend, weeklyTrendHtml } from '../client-logic.js';
+import { dayCount, isoWeekKey, weeklyTrend, weeklyTrendHtml } from '../client-logic.js';
 
 const monday = new Date(2026, 10, 2, 9, 0, 0);
 
@@ -58,6 +58,8 @@ test('weekly trend counts sessions and pass rate, and skips sound that was never
   assert.equal(current.attempted, 12);
   assert.equal(current.pitchHz, 172);
   assert.equal(current.brightnessDb, -13.3);
+  assert.equal(current.f2Hz, null);
+  assert.equal(current.h1h2Db, null);
   assert.equal(current.issue, 'fry');
   assert.equal(previous.sessions, 1);
   assert.equal(previous.passRate, 0.5);
@@ -66,11 +68,44 @@ test('weekly trend counts sessions and pass rate, and skips sound that was never
   assert.equal(trend.summary, 'Pass rate up 33% from last week.');
   const html = weeklyTrendHtml(trend);
   assert.match(html, /Pass rate up 33% from last week/);
+  assert.match(html, /resonance not saved/);
+  assert.match(html, /vocal weight not saved/);
+  assert.equal(html.includes('>0 Hz<') && html.includes('resonance 0'), false);
   assert.match(html, /172 Hz/);
   assert.match(html, /fry/);
   assert.equal(html.includes('secret detail'), false);
   assert.equal(html.includes('<script'), false);
   assert.match(html, /<svg /);
+});
+
+test('resonance and vocal weight average when saved and stay missing otherwise', () => {
+  const trend = weeklyTrend({
+    driveLog: [
+      drive(monday.toISOString(), {
+        achieved: 1, attempted: 1, total: 1, problems: [],
+        sound: { hz: 170, db: -14, takes: 2, f2: 1800, h1h2: -4 }
+      }, 'new'),
+      drive(new Date(2026, 9, 26, 9).toISOString(), {
+        achieved: 1, attempted: 1, total: 1, problems: [],
+        sound: { hz: 160, db: -15, takes: 1 }
+      }, 'old')
+    ],
+    attempts: [{ id: 'base', date: new Date(2026, 8, 1).toISOString(), raw: { pitch: 150, brightness: -16, f2: 1500, h1h2: -8 } }],
+    baselineAttemptId: 'base'
+  }, monday);
+  assert.equal(trend.weeks.at(-1).f2Hz, 1800);
+  assert.equal(trend.weeks.at(-1).h1h2Db, -4);
+  assert.equal(trend.weeks.at(-2).f2Hz, null);
+  assert.equal(trend.weeks.at(-2).h1h2Db, null);
+  assert.equal(trend.baseline.f2Hz, 1500);
+  assert.equal(trend.baseline.h1h2Db, -8);
+  const html = weeklyTrendHtml(trend);
+  assert.match(html, /resonance 1800 Hz/);
+  assert.match(html, /vocal weight -4 dB/);
+  assert.match(html, /resonance not saved/);
+  assert.match(html, /baseline of 1500 Hz/);
+  assert.match(html, /-5\.9 dB/);
+  assert.equal(html.includes('resonance 0 Hz'), false);
 });
 
 test('an empty fortnight says so, and a first scored week does not invent a delta', () => {
@@ -85,6 +120,26 @@ test('an empty fortnight says so, and a first scored week does not invent a delt
     driveLog: [drive(new Date(2026, 9, 26, 9).toISOString(), { achieved: 1, attempted: 1, total: 1, problems: [] }, 'old')]
   }, monday);
   assert.equal(quiet.summary, 'No scored phrases this week yet.');
+  assert.match(weeklyTrendHtml(only), /One week saved so far/);
+});
+
+test('an empty week between scored weeks names the last scored week', () => {
+  const earlier = new Date(2026, 9, 19, 9).toISOString();
+  const trend = weeklyTrend({
+    driveLog: [
+      drive(earlier, { achieved: 2, attempted: 3, total: 4, problems: [] }, 'gap-old'),
+      drive(monday.toISOString(), { achieved: 3, attempted: 4, total: 4, problems: [] }, 'gap-now')
+    ]
+  }, monday);
+  assert.match(trend.summary, /This week’s pass rate is 75%/);
+  assert.match(trend.summary, /Last week had no scored phrases/);
+  assert.match(trend.summary, /Oct 19, at 67%/);
+});
+
+test('a streak of one day is singular', () => {
+  assert.equal(dayCount(1), '1 day');
+  assert.equal(dayCount(0), '0 days');
+  assert.equal(dayCount(5), '5 days');
 });
 
 test('a graded take stores average pitch and resonance, and a noisy take does not', () => {

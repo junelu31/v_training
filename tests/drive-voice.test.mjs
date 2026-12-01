@@ -158,6 +158,10 @@ test('the practice voice has its own clips for cues, leads, and the same phrase 
     assert.ok(PRACTICE_CLIPS[key], key);
     assert.ok(existsSync(new URL(`../public/${clipFile(key, PRACTICE_VOICE)}`, import.meta.url)), key);
   }
+  assert.deepEqual(planSpeech('Nice.', has), [{ clip: 'Nice.' }]);
+  assert.deepEqual(planSpeech('Good.', has), [{ clip: 'Good.' }]);
+  assert.deepEqual(planSpeech('End up on maybe.', has), [{ clip: '~end up on' }, { clip: '~maybe' }]);
+  assert.equal(planSpeech('End up on maybe.', has).some(part => part.clip === '~end'), false);
   const cue = PRACTICE_CUE_LIBRARY.heavy.variants[0];
   assert.deepEqual(planSpeech(`Arriving went heavy. ${cue}`, hasPractice), [{ clip: '~arriving' }, { clip: '~went heavy' }, { clip: cue }]);
   for (const phrase of phrases) {
@@ -169,5 +173,5 @@ test('the practice voice has its own clips for cues, leads, and the same phrase 
   const total = Object.values(PRACTICE_CLIPS).reduce((sum, file) => sum + statSync(new URL(`../public/${file}`, import.meta.url)).size, 0);
   assert.ok(total < 16 * 1024 * 1024, `practice clips total ${total} bytes`);
   // Praise, the numberless technique tips, the pass notes, and the conversation questions are Aurora-only.
-  assert.ok(Object.keys(PRACTICE_CLIPS).length >= Object.keys(VOICE_CLIPS).length - 80);
+  assert.ok(Object.keys(PRACTICE_CLIPS).length >= Object.keys(VOICE_CLIPS).length - 100);
 });

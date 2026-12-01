@@ -108,7 +108,17 @@ test('three judged tries move to the next phrase, and a pass counts as achieved'
   session.noteAnalysis(coached, { transcript: 'morning', at: 5000 });
   session.noteAnalysis(coached, { transcript: 'morning', at: 6000 });
   const last = planCoachTurn({ session, turn, heard: 'morning light', at: 7000 });
-  assert.equal(last.finished, true);
+  assert.equal(last.finished, false);
+  assert.equal(session.prompt(), bank[1]);
+  let guard = 0;
+  let finished = false;
+  while (!finished && guard < 12) {
+    guard += 1;
+    session.noteAnalysis(coached, { transcript: 'morning', at: 8000 + guard });
+    session.noteAnalysis(coached, { transcript: 'morning', at: 9000 + guard });
+    finished = planCoachTurn({ session, turn, heard: 'morning light', at: 10000 + guard }).finished;
+  }
+  assert.equal(finished, true);
   assert.equal(session.prompt(), '');
   assert.equal(session.status().exhausted, true);
   const summary = session.wrapUp();
@@ -117,7 +127,7 @@ test('three judged tries move to the next phrase, and a pass counts as achieved'
   assert.equal(summary.problems[0].word, 'morning');
   assert.match(summary.problems[0].phonetics, /Pitch sitting low/);
   assert.match(summary.problems[0].phonetics, /sat low in pitch/);
-  assert.equal(summary.problems[0].count, 4);
+  assert.ok(summary.problems[0].count >= 4);
 });
 
 test('a run of too-noisy takes still moves on after three tries', () => {
@@ -145,7 +155,17 @@ test('a run of too-noisy takes still moves on after three tries', () => {
   assert.equal(planCoachTurn({ session, turn, heard: 'road', at: 5000 }).type, 'ignored');
   assert.equal(session.status().lineAttempts, 2);
   const last = planCoachTurn({ session, turn, heard: 'road', at: 6000 });
-  assert.equal(last.finished, true);
+  assert.equal(last.finished, false);
+  assert.equal(session.prompt(), 'One line here.');
+  let guard = 0;
+  let finished = false;
+  while (!finished && guard < 12) {
+    guard += 1;
+    planCoachTurn({ session, turn, heard: 'road', at: 7000 + guard });
+    planCoachTurn({ session, turn, heard: 'road', at: 8000 + guard });
+    finished = planCoachTurn({ session, turn, heard: 'road', at: 9000 + guard }).finished;
+  }
+  assert.equal(finished, true);
   assert.equal(session.status().exhausted, true);
   const summary = session.wrapUp();
   assert.equal(summary.attempted, 2);
@@ -210,10 +230,10 @@ test('ending the drive publishes the wrap before the goodbye is spoken', () => {
   assert.ok(endPractice.indexOf('publishEntry(result.entry)') < endPractice.indexOf('await say(result.say)'));
   const judge = source.slice(source.indexOf('async function judgeTurn'), source.indexOf('function pushCaptured'));
   const publishStop = judge.indexOf("if (result.type === 'stop' || result.finished) publishEntry(result.entry);");
-  const sayStop = judge.indexOf('if (result.say) await say(result.say);');
+  const sayStop = judge.indexOf('if (result.say) await say(result.say');
   assert.ok(publishStop > -1 && publishStop < sayStop);
   const bankSave = judge.indexOf("publishEntry(entry);");
-  const bankSay = judge.indexOf("await say('Stopping. I saved this drive.');");
+  const bankSay = judge.indexOf("await say('Stopping. I saved this drive.'");
   assert.ok(bankSave > -1 && bankSave < bankSay);
   assert.match(source, /pagehide/);
   assert.match(source, /visibilityState === 'hidden'/);

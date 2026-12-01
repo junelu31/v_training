@@ -1,8 +1,10 @@
 import { SAMPLE_RATE, createTurnDetector, resampleLinear } from './drive-dsp.js';
-import { classifyUtterance, conversationTimings, createCoachSession, expectedVoicedMs, followUpLine, matchCommand, matchVoiceRequest, openingLine, parseEar, passNote, phraseDifficulty, MAX_PHRASE_ATTEMPTS, shouldLeavePhrase } from './drive-coach.js';
+import { classifyUtterance, clipSliceForWord, conversationTimings, createCoachSession, expectedVoicedMs, followUpLine, gradeWordTake, localizedDrillWords, matchCommand, matchVoiceRequest, openingLine, parseEar, passNote, phraseDifficulty, MAX_PHRASE_ATTEMPTS, MAX_WORD_TRIES, shouldLeavePhrase } from './drive-coach.js';
 import { CONVERSATION_NOISY_CAP, CONVERSATION_NOISY_LINE } from './drive-conversation.js';
-import { containsJapaneseScript, expectedJapaneseVoicedMs, japaneseLines, japaneseMeaning, japanesePlace, japaneseRepeatMatch, JAPANESE_MEASURE_LABEL, JAPANESE_SPEECH_LANG, JAPANESE_SPEECH_RATE, JAPANESE_VOICE_MISSING, pickJapaneseVoice } from './drive-japanese.js';
 import { praiseLine } from './drive-cues.js';
+import { readPracticeMode, writePracticeMode } from './drive-launch.js';
+import { releaseDriveAudio } from './drive-audio-release.js';
+import { cacheContour, cachedContour, createPitchLane, extractContours, readPitchLane, writePitchLane } from './drive-pitch-lane.js';
 import { createDriveSession, readTurn } from './drive-session.js';
 import { applyVisibility, awakeLabel, createStayAwake } from './drive-wake.js';
 import { COACH_VOICE, DRIVE_VOICES, DRIVE_VOICE_ORDER, PRACTICE_VOICE, planSpeech, readDriveVoice, speechHasClip, voiceKey, writeDriveVoice } from './drive-voice.js';
@@ -13,11 +15,22 @@ import { afterMicRequest, bufferPlayed, interruptionHeld, micFailureCopy, mixCha
 
 export { createDriveSession };
 
+/** Coaching replies stay on Aurora. A practice sentence uses the selected voice. A drill-word repeat uses the Aurora word clip. */
+export function commandUsesCoachVoice(result = {}) {
+  if (result.wordOnly) return true;
+  if (result.finished) return true;
+  return result.type === 'pause' || result.type === 'resume' || result.type === 'stop' || result.type === 'summary' || result.type === 'free';
+}
+
 let audioContext = null;
 let silentGain = null;
 let detector = null;
 let session = null;
 let practiceMode = 'phrases';
+let audioReleased = false;
+let pitchLane = null;
+let deviceChangeHandler = null;
+let startDrive = () => {};
 let speaking = false;
 let activeSource = null;
 let sourceNode = null;
@@ -82,12 +95,8 @@ function show(line, sub = '') {
   const wasHidden = overlay.hidden;
   overlay.hidden = false;
   const lineNode = el('coachLine');
-  if (lineNode) {
-    lineNode.textContent = line;
-    lineNode.classList?.toggle?.('coach-line-jp', containsJapaneseScript(line));
-  }
+  if (lineNode) lineNode.textContent = line;
   el('coachSub').textContent = sub;
-  paintMeaning(line, sub);
   paintDriveVoice();
   paintProgress();
   const guide = el('coachGuide');
@@ -104,17 +113,14 @@ function paintProgress() {
     return;
   }
   const status = session.status();
-  const phrase = session.prompt();
-  if (!phrase || (status.mode !== 'lines' && status.mode !== 'japanese')) {
-    node.textContent = '';
+  if (status.wordDrill) {
+    const upcoming = Math.min((status.wordTries || 0) + 1, MAX_WORD_TRIES);
+    node.textContent = `Try ${upcoming} of ${MAX_WORD_TRIES}`;
     return;
   }
-  if (status.mode === 'japanese') {
-    const place = japanesePlace(status.lineIndex);
-    const upcoming = Math.min((status.lineAttempts || 0) + 1, MAX_PHRASE_ATTEMPTS);
-    node.textContent = place.variation
-      ? `Sentence ${place.family} of ${place.families} · variation ${place.variation} of ${place.variations} · try ${upcoming} of ${MAX_PHRASE_ATTEMPTS}`
-      : '';
+  const phrase = session.prompt();
+  if (!phrase || status.mode !== 'lines') {
+    node.textContent = '';
     return;
   }
   const { band } = phraseDifficulty(phrase);
@@ -124,22 +130,13 @@ function paintProgress() {
   node.textContent = `${label} · phrase ${place} of ${status.lineCount} · try ${upcoming} of ${MAX_PHRASE_ATTEMPTS}`;
 }
 
-function paintMeaning(line, sub) {
-  const node = el('coachMeaning');
-  if (!node) return;
-  const japanese = !practiceOver && session?.status?.().mode === 'japanese';
-  const meaning = japanese ? (japaneseMeaning(line) || japaneseMeaning(sub) || japaneseMeaning(session.prompt())) : '';
-  node.hidden = !meaning;
-  node.textContent = meaning;
-}
-
 function voicedExpectation() {
   if (!session) return 0;
   const mode = session.status().mode;
   if (mode === 'conversation') return 0;
-  const prompt = session.prompt();
-  if (mode === 'japanese') return expectedJapaneseVoicedMs(prompt);
-  return expectedVoicedMs(prompt);
+  const drill = session.wordDrillStatus?.();
+  if (drill?.word) return expectedVoicedMs(drill.word);
+  return expectedVoicedMs(session.prompt());
 }
 
 function showHeard(text) {
@@ -209,6 +206,7 @@ function ensureStayAwake() {
 }
 
 function ensureContext() {
+  if (audioReleased) return null;
   if (!audioContext) {
     const Ctor = window.AudioContext || window.webkitAudioContext;
     // Hardware rate. Coach clips play on this same context, and a forced 16 kHz
@@ -223,7 +221,7 @@ function ensureContext() {
       hidden: hiddenByPage || document.visibilityState === 'hidden',
       stopped: false,
       userPaused,
-      paused: session.status().paused
+      paused: Boolean(session?.status?.().paused)
     });
     // Look again while the route stays down. A flicker ends before this and is ignored.
     // A drop that begins during startup is paused only once startup no longer covers it.
@@ -265,6 +263,7 @@ function armPlayAndRecord() {
 
 async function context() {
   const ctx = ensureContext();
+  if (!ctx) return null;
   armPlayAndRecord();
   if (ctx.state !== 'running') await ctx.resume().catch(() => {});
   return ctx;
@@ -527,6 +526,7 @@ async function playClip(url, token, breath = false) {
   if (!(await whenRunning(ctx, token))) return 'cut';
   if (token !== speechToken) return 'cut';
   const gain = clipPlaybackGain(url);
+  noteClipContour(url, buffer);
   if (breath) {
     try { buffer = prependBreath(ctx, buffer, { phraseGain: gain }); }
     catch { /* the phrase still plays */ }
@@ -558,8 +558,6 @@ async function playDecoded(bytes, token, breath = false) {
 
 // Device speech, used only for a line without a clip when cloud speech is unavailable.
 function speakDevice(text) {
-  // English device speech only. Japanese never falls through to an en-US voice.
-  if (containsJapaneseScript(text)) return Promise.resolve(false);
   if (!window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return Promise.resolve(false);
   return new Promise(resolve => {
     const utterance = new SpeechSynthesisUtterance(text);
@@ -596,16 +594,17 @@ function stopSpeech() {
   window.speechSynthesis?.cancel();
 }
 
-async function playPart(part, token, bank, breath = false) {
-  if (part.text && containsJapaneseScript(part.text)) return false;
+async function playPart(part, token, bank, breath = false, coach = false) {
   if (part.clip) {
     const result = await playClip(clipIn(bank, part.clip), token, breath);
     if (result === 'played') return true;
     // A route cut is not a missing clip. Device speech would hide the replay.
     if (result !== 'missing') return false;
+    if (coach) return false;
     return token === speechToken && speakDevice(part.clip.replace(/^~/, ''));
   }
-  // A line that names a word or a count is built at runtime. Cloud speech uses a similar voice.
+  // Coach lines stay on Aurora. A missing clip is listed for baking instead of another voice.
+  if (coach) return false;
   const bytes = await cloudSpeech(part.text);
   if (token !== speechToken) return false;
   if (bytes && await playDecoded(bytes.body, token, breath)) return true;
@@ -613,12 +612,12 @@ async function playPart(part, token, bank, breath = false) {
   return speakDevice(part.text);
 }
 
-async function runPlan(plan, token, bank, breath = false) {
+async function runPlan(plan, token, bank, breath = false, coach = false) {
   let ok = true;
   let lead = breath;
   for (const part of plan) {
     if (token !== speechToken) return false;
-    ok = (await playPart(part, token, bank, lead)) && ok;
+    ok = (await playPart(part, token, bank, lead, coach)) && ok;
     lead = false;
   }
   return ok && token === speechToken;
@@ -639,39 +638,16 @@ function wantsBreath(text) {
   return shouldCueBreath(text, session?.prompt?.() || '', breathCueEnabled());
 }
 
-function isJapanesePrompt(text) {
-  return session?.status?.().mode === 'japanese' && text === session.prompt();
-}
-
 function speak(text) {
-  if (!text) return Promise.resolve(true);
+  const options = arguments[1] || {};
+  if (audioReleased || !text) return Promise.resolve(true);
   stopSpeech();
   const token = speechToken;
   speaking = true;
   // Mute the mic before any sample, including the inhale in front of a phrase.
   detector?.setSpeaking(true);
-  // The Japanese sentence is on-device ja-JP speech. English coaching stays on the clip voice.
-  if (isJapanesePrompt(text)) return finishJapaneseSpeech(text, token);
-  // Keep this line on the voice that started it. A switch applies to the next line.
-  return finishSpeech(text, token, clipBank());
-}
-
-function japaneseVoices() {
-  const synth = typeof window === 'undefined' ? null : window.speechSynthesis;
-  if (!synth || typeof synth.getVoices !== 'function') return Promise.resolve([]);
-  const ready = synth.getVoices() || [];
-  if (ready.length) return Promise.resolve(ready);
-  return new Promise(resolve => {
-    let settled = false;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      synth.removeEventListener?.('voiceschanged', finish);
-      resolve(synth.getVoices?.() || []);
-    };
-    synth.addEventListener?.('voiceschanged', finish);
-    setTimeout(finish, 700);
-  });
+  const bank = options.coach ? VOICE_CLIPS : clipBank();
+  return finishSpeech(text, token, bank, options);
 }
 
 async function playBreathOnly(token) {
@@ -690,66 +666,20 @@ async function playBreathOnly(token) {
   return startBuffer(ctx, buffer, token);
 }
 
-function speakJapaneseUtterance(text, voice, token) {
-  if (typeof window === 'undefined' || !window.speechSynthesis || typeof SpeechSynthesisUtterance === 'undefined') return Promise.resolve(false);
-  return new Promise(resolve => {
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.lang = JAPANESE_SPEECH_LANG;
-    utterance.rate = JAPANESE_SPEECH_RATE;
-    utterance.pitch = 1;
-    utterance.volume = DEVICE_SPEECH_VOLUME;
-    if (voice) utterance.voice = voice;
-    let settled = false;
-    const limit = setTimeout(() => finish(true), 4000 + [...text].length * 180);
-    function finish(ok) {
-      if (settled) return;
-      settled = true;
-      clearTimeout(limit);
-      resolve(Boolean(ok && token === speechToken));
-    }
-    utterance.onend = () => finish(true);
-    utterance.onerror = () => finish(false);
-    window.speechSynthesis.speak(utterance);
-  });
-}
-
-async function finishJapaneseSpeech(text, token) {
+async function finishSpeech(text, token, bank, options = {}) {
   const breath = wantsBreath(text);
-  try {
-    if (breath && token === speechToken) await playBreathOnly(token);
-    if (token !== speechToken) return false;
-    const voice = pickJapaneseVoice(await japaneseVoices());
-    if (token !== speechToken) return false;
-    if (!voice) {
-      showHeard(JAPANESE_VOICE_MISSING);
-      return false;
-    }
-    const ok = await speakJapaneseUtterance(text, voice, token);
-    if (!ok && token === speechToken) showHeard(JAPANESE_VOICE_MISSING);
-    await new Promise(resolve => setTimeout(resolve, SPEECH_TAIL_MS));
-    return Boolean(ok && token === speechToken);
-  } finally {
-    if (token === speechToken) {
-      speaking = false;
-      if (!judging) detector?.setSpeaking(false);
-      if (audioContext && audioContext.state === 'suspended' && !hiddenByPage && !userPaused) audioContext.resume().catch(() => {});
-    }
-  }
-}
-
-async function finishSpeech(text, token, bank) {
-  const breath = wantsBreath(text);
+  const coach = Boolean(options.coach);
   try {
     const has = speechHasClip(text, key => Boolean(clipIn(bank, key)));
     const plan = () => planSpeech(text, has);
-    let ok = await runPlan(plan(), token, bank, breath);
+    let ok = await runPlan(plan(), token, bank, breath, coach);
     // The sheet can stop a source that had already started. Say the whole line once it can run.
     if (!ok && token === speechToken && !hiddenByPage && audioContext && audioContext.state !== 'closed') {
       try { activeSource?.stop(); } catch { /* already stopped */ }
       if (activeSource) activeSource = null;
       window.speechSynthesis?.cancel();
       if (audioContext.state !== 'running') await whenRunning(audioContext, token);
-      if (token === speechToken && audioContext.state === 'running') ok = await runPlan(plan(), token, bank, breath);
+      if (token === speechToken && audioContext.state === 'running') ok = await runPlan(plan(), token, bank, breath, coach);
     }
     await new Promise(resolve => setTimeout(resolve, SPEECH_TAIL_MS));
     return Boolean(ok && token === speechToken);
@@ -762,10 +692,33 @@ async function finishSpeech(text, token, bank) {
   }
 }
 
-async function say(text) {
+async function say(text, options = {}) {
   if (!text) return;
-  show(text, session?.prompt() || '');
-  await speak(text);
+  show(text, options.coach ? '' : (session?.prompt() || ''));
+  await speak(text, options);
+}
+
+function noteClipContour(url, buffer) {
+  if (!pitchLane?.isEnabled() || !url || !buffer?.getChannelData) return;
+  const known = cachedContour(url);
+  if (known) {
+    pitchLane.setTarget(known);
+    return;
+  }
+  const copy = new Float32Array(buffer.length);
+  copy.set(buffer.getChannelData(0));
+  const contour = extractContours(copy, buffer.sampleRate || SAMPLE_RATE);
+  cacheContour(url, contour);
+  pitchLane.setTarget(contour);
+}
+
+function ensurePitchLane() {
+  if (!pitchLane) pitchLane = createPitchLane(el('coachPitchLane'));
+  const on = readPitchLane(globalThis.localStorage);
+  pitchLane.setEnabled(on);
+  const button = el('coachFocus');
+  if (button) button.setAttribute('aria-pressed', on ? 'true' : 'false');
+  return pitchLane;
 }
 
 function fetchWithTimeout(url, options, ms = 2500) {
@@ -775,7 +728,6 @@ function fetchWithTimeout(url, options, ms = 2500) {
 }
 
 async function cloudSpeech(text) {
-  if (containsJapaneseScript(text)) return null;
   try {
     const response = await fetchWithTimeout('/api/drive/turn', {
       method: 'POST',
@@ -829,8 +781,7 @@ async function cloudTurn(samples, sampleRate) {
       // The reply's speech is never played, so do not ask the Worker to synthesize it.
       body: JSON.stringify({
       audioBase64: wavBase64(samples, sampleRate),
-      say: '',
-      ...(session?.status?.().mode === 'japanese' ? { lang: 'ja' } : {})
+      say: ''
     })
     }, TURN_TIMEOUT_MS);
     if (!response.ok) return null;
@@ -917,11 +868,77 @@ async function finishSession(entry) {
   const summary = session?.wrapUp?.() || { achieved: 0, attempted: 0, problems: [] };
   publishEntry(entry || session?.finalEntry?.());
   showWrapUp(summary);
-  await ensureStayAwake().stop();
   showAwake('off');
+  await releaseLiveAudio();
+}
+
+async function releaseLiveAudio() {
+  if (audioReleased) return;
+  audioReleased = true;
+  pitchLane?.stop();
+  micGeneration += 1;
+  clearRoutePause();
+  const tracks = stream?.getTracks?.() ? [...stream.getTracks()] : [];
+  const ctx = audioContext;
+  const nodes = [processor, sourceNode, silentGain].filter(Boolean);
+  const sources = [activeSource, captureClock].filter(Boolean);
+  const audios = typeof document !== 'undefined' && document.querySelectorAll ? [...document.querySelectorAll('audio')] : [];
+  const video = el('coachStayAwake');
+  try { await ensureStayAwake().stop(); } catch { /* the screen lock is already gone */ }
+  if (deviceChangeHandler && navigator.mediaDevices?.removeEventListener) {
+    navigator.mediaDevices.removeEventListener('devicechange', deviceChangeHandler);
+  }
+  deviceChangeHandler = null;
   unbindVisibility();
-  releaseGraph();
-  await suspendAudio();
+  stream = null;
+  processor = null;
+  sourceNode = null;
+  silentGain = null;
+  activeSource = null;
+  captureClock = null;
+  audioContext = null;
+  contextBound = false;
+  workletReady = null;
+  await releaseDriveAudio({
+    tracks,
+    contexts: ctx ? [ctx] : [],
+    nodes,
+    sources,
+    audios,
+    videos: video ? [video] : [],
+    speechSynthesis: globalThis.speechSynthesis || null,
+    mediaSession: globalThis.navigator?.mediaSession || null,
+    audioSession: globalThis.navigator?.audioSession || null
+  });
+}
+
+async function speakWordSlice(word, slice) {
+  const phrase = session?.prompt?.() || '';
+  const url = clipUrl(phrase);
+  if (!url || !slice || audioReleased) return false;
+  try {
+    const ctx = ensureContext();
+    if (!ctx) return false;
+    const decoded = await bufferFor(ctx, url);
+    const rate = decoded.sampleRate || ctx.sampleRate;
+    const start = Math.max(0, Math.floor(slice.start * rate));
+    const end = Math.min(decoded.length, Math.ceil(slice.end * rate));
+    if (!(end > start)) return false;
+    const cut = ctx.createBuffer(decoded.numberOfChannels, end - start, rate);
+    for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+      cut.copyToChannel(decoded.getChannelData(channel).subarray(start, end), channel);
+    }
+    stopSpeech();
+    const token = speechToken;
+    speaking = true;
+    detector?.setSpeaking(true);
+    const played = await startBuffer(ctx, cut, token);
+    speaking = false;
+    if (!judging) detector?.setSpeaking(false);
+    return Boolean(played);
+  } catch {
+    return false;
+  }
 }
 
 async function endPractice() {
@@ -941,9 +958,26 @@ async function endPractice() {
 function spokenLine(turn, local, voice = COACH_VOICE) {
   if (turn?.tooNoisy || turn?.reason === 'noise') return local?.feedback?.text || readTurn(turn, voice).text || '';
   if (local?.feedback?.spoken && local.feedback.text) return local.feedback.text;
+  if (typeof turn?.lineCue === 'string' && turn.lineCue) return turn.lineCue;
   const take = readTurn(turn, voice);
   if (take.text) return take.text;
   return '';
+}
+
+/**
+ * A word-level line keeps its issue. A phrase cue from the session reader
+ * (breath, fry, a falling end) is coaching, so it is not a pass.
+ */
+export function applyCoachLine(feedback, localText) {
+  const wordLine = Boolean(feedback?.spoken && feedback?.text);
+  const text = localText || '';
+  const phraseCue = !wordLine && Boolean(text);
+  return {
+    ...(feedback || {}),
+    text: text || feedback?.text || '',
+    spoken: Boolean(text) || Boolean(feedback?.spoken),
+    issue: phraseCue ? 'cue' : feedback?.issue
+  };
 }
 
 export function reviewLiveTurn(turn, coachSession, { goal, at = Date.now(), prompt, voice = COACH_VOICE } = {}) {
@@ -995,46 +1029,28 @@ export function planCoachTurn({
   const prompt = coachSession.prompt();
   const mode = coachSession.status().mode;
   const conversing = mode === 'conversation';
-  const japanese = mode === 'japanese';
+  const drillNow = conversing ? null : coachSession.wordDrillStatus?.();
   const said = String(heard || '').trim();
-  const timings = conversing && !said
-    ? conversationTimings(turn?.frames || [])
-    : japanese
-      ? conversationTimings(turn?.frames || [], JAPANESE_MEASURE_LABEL)
-      : null;
-  const gradePrompt = conversing ? (said || (timings || []).map(word => word.text).join(' ')) : prompt;
-  // A Japanese transcript is not English word soup. Keep misread off so coaching stays acoustic.
-  const gradeTranscript = japanese ? '' : (conversing ? said : heard);
-  const languageMiss = japanese && japaneseRepeatMatch(prompt, said) === 'mismatch';
-  const requested = matchVoiceRequest(heard, { prompt });
+  const guardPrompt = drillNow?.word || prompt;
+  const requested = matchVoiceRequest(heard, { prompt: guardPrompt, voice });
   if (requested) {
+    const replay = drillNow?.word || prompt;
     return {
       type: 'voice',
       voice: requested,
+      confirm: replay ? 'The coach is listening again.' : '',
       feedbackText: '',
       extra: [],
       follow: '',
-      say: openingLine(prompt, { resumed: true, voice: requested, switched: requested === COACH_VOICE }),
+      say: openingLine(replay, { resumed: true, voice: requested, switched: requested === COACH_VOICE }),
       heardLine: 'Heard you.',
       statusHeld: noisyStatusHeld,
       checkpoint: false,
-      showLine: prompt || 'Free talk whenever you are ready.',
+      showLine: replay || 'Free talk whenever you are ready.',
       showSub: ''
     };
   }
-  const judged = classifyUtterance({
-    analysis: turn,
-    prompt: gradePrompt,
-    transcript: gradeTranscript,
-    timings,
-    goal,
-    ear,
-    cursor: coachSession.status().cursor,
-    voice,
-    lastLine
-  });
-  const localText = spokenLine(turn, judged, voice);
-  const command = matchCommand(heard, { paused: coachSession.status().paused, prompt });
+  const command = matchCommand(heard, { paused: coachSession.status().paused, prompt: guardPrompt });
   if (command) {
     const result = coachSession.command(command, at);
     return {
@@ -1045,16 +1061,72 @@ export function planCoachTurn({
       extra: [],
       follow: '',
       say: result.say || '',
+      wordOnly: Boolean(result.wordOnly),
+      coachVoice: commandUsesCoachVoice(result),
       heardLine: 'Heard you.',
       statusHeld: noisyStatusHeld,
       checkpoint: false,
-      showLine: '',
-      showSub: ''
+      showLine: result.wordOnly ? (result.say || '') : '',
+      showSub: result.wordOnly ? `Word practice: ${result.say}` : ''
     };
   }
-  if (judged.feedback) judged.feedback = { ...judged.feedback, text: localText, spoken: Boolean(localText) };
+  if (drillNow) {
+    const wordTake = classifyUtterance({
+      analysis: turn,
+      prompt: drillNow.word,
+      transcript: said,
+      goal,
+      ear,
+      cursor: coachSession.status().cursor,
+      voice,
+      lastLine
+    });
+    const grade = gradeWordTake({ words: wordTake.words, transcript: said, expected: drillNow.word });
+    const step = coachSession.noteWord({ passed: grade.passed });
+    const resume = Boolean(step?.resume);
+    const nextWord = resume ? '' : (step?.word || drillNow.word);
+    const model = resume ? prompt : nextWord;
+    return {
+      type: 'word',
+      resumePhrase: resume,
+      model,
+      praise: '',
+      passNote: '',
+      feedbackText: '',
+      cue: resume ? 'Again.' : '',
+      extra: [],
+      follow: model,
+      slice: resume ? null : clipSliceForWord(turn?.wordTimings, nextWord),
+      finished: false,
+      say: '',
+      heardLine: grade.passed ? 'Heard you. That word matched.' : 'Heard you.',
+      statusHeld: false,
+      checkpoint: false,
+      showLine: model,
+      showSub: resume ? 'Again.' : `Word practice: ${nextWord}`,
+      noted: null
+    };
+  }
+  const timings = conversing && !said
+    ? conversationTimings(turn?.frames || [])
+    : (Array.isArray(turn?.timings) ? turn.timings : null);
+  const gradePrompt = conversing ? (said || (timings || []).map(word => word.text).join(' ')) : prompt;
+  const gradeTranscript = conversing ? said : heard;
+  const judged = classifyUtterance({
+    analysis: turn,
+    prompt: gradePrompt,
+    transcript: gradeTranscript,
+    timings,
+    goal,
+    ear,
+    previousWords: coachSession.priorWords?.() || [],
+    cursor: coachSession.status().cursor,
+    voice,
+    lastLine
+  });
+  const localText = spokenLine(turn, judged, voice);
+  if (judged.feedback) judged.feedback = applyCoachLine(judged.feedback, localText);
   const noted = coachSession.noteAnalysis(judged, { transcript: conversing ? said : (heard || prompt), at });
-  if (languageMiss && !noted.ignored) coachSession.clearAchievement();
   if (noted.ignored) {
     const afterIgnored = coachSession.status();
     // Done talking flushes into this same plan. A counted noisy retry still speaks,
@@ -1125,9 +1197,10 @@ export function planCoachTurn({
   for (const event of noted.events) {
     if (event.text && event.text !== localText) extra.push(event.text);
   }
-  const coached = Boolean(judged.feedback?.spoken);
+  const improved = judged.feedback?.issue === 'held' && Boolean(judged.feedback?.text);
+  const coached = Boolean(judged.feedback?.spoken) && !improved;
   const tooNoisy = Boolean(judged.tooNoisy || turn.tooNoisy);
-  const passed = !coached && !tooNoisy && !languageMiss;
+  const passed = !coached && !tooNoisy;
   if (conversing) {
     const moveOn = !tooNoisy || coachSession.status().lineAttempts >= CONVERSATION_NOISY_CAP;
     const nextQuestion = moveOn ? coachSession.advance() : coachSession.prompt();
@@ -1152,6 +1225,32 @@ export function planCoachTurn({
     };
   }
   const after = coachSession.status();
+  const targets = !conversing && !passed && !tooNoisy && after.mode === 'lines' && after.lineAttempts < MAX_PHRASE_ATTEMPTS
+    ? localizedDrillWords(judged.words || [])
+    : [];
+  if (targets.length && coachSession.beginWordDrill?.(targets)) {
+    const word = targets[0];
+    return {
+      type: 'word',
+      resumePhrase: false,
+      model: word,
+      praise: '',
+      passNote: '',
+      feedbackText: '',
+      cue: '',
+      extra: [],
+      follow: word,
+      slice: clipSliceForWord(turn?.wordTimings, word),
+      finished: false,
+      say: '',
+      heardLine: 'Heard you. One word to practice.',
+      statusHeld: false,
+      checkpoint: noted.events.some(event => event.type === 'feedback'),
+      showLine: word,
+      showSub: `Word practice: ${word}`,
+      noted
+    };
+  }
   const moveOn = !noted.ignored && shouldLeavePhrase({
     ignored: false,
     passed,
@@ -1162,23 +1261,23 @@ export function planCoachTurn({
   const finished = Boolean(moveOn && !next && coachSession.status().exhausted);
   const follow = moveOn
     ? (next ? followUpLine({ prompt: next, coached: false, tooNoisy: false, next, voice }) : '')
-    : followUpLine({ prompt: coachSession.prompt(), coached: coached || languageMiss, tooNoisy, next: '', voice });
-  const praise = passed ? praiseLine(after.cursor, lastPraise) : '';
-  const note = passed ? passNote({ words: judged.words || [], goal, voice }) : '';
+    : followUpLine({ prompt: coachSession.prompt(), coached, tooNoisy, next: '', voice });
+  const praise = improved ? judged.feedback.text : (passed ? praiseLine(after.cursor, lastPraise) : '');
+  const note = passed && !improved ? passNote({ words: judged.words || [], goal, voice }) : '';
   return {
     type: 'practice',
     praise,
     passNote: note,
-    feedbackText,
-    extra,
+    feedbackText: improved ? '' : feedbackText,
+    extra: improved ? [] : extra,
     follow,
     finished,
     say: '',
-    heardLine: coached ? 'Heard you. One thing to adjust.' : tooNoisy ? 'Heard you, but it was too noisy to judge.' : languageMiss ? 'Heard you.' : 'Heard you. That matched.',
+    heardLine: coached ? 'Heard you. One thing to adjust.' : tooNoisy ? 'Heard you, but it was too noisy to judge.' : 'Heard you. That matched.',
     statusHeld: /\btoo noisy\b/i.test(judged.feedback?.text || ''),
     checkpoint: noted.events.some(event => event.type === 'feedback'),
     showLine: coachSession.prompt() || 'Free talk whenever you are ready.',
-    showSub: feedbackText || [praise, note].filter(Boolean).join(' '),
+    showSub: (improved ? '' : feedbackText) || [praise, note].filter(Boolean).join(' '),
     noted
   };
 }
@@ -1205,7 +1304,8 @@ async function judgeTurn(turn) {
   if (plan.type === 'voice') {
     selectDriveVoice(plan.voice, { announce: false });
     const line = plan.showLine || session.prompt() || 'Free talk whenever you are ready.';
-    show(line, plan.say && plan.say !== line ? plan.say : '');
+    show(line, plan.confirm || '');
+    if (plan.confirm) await speak(plan.confirm, { coach: true });
     if (plan.say) await speak(plan.say);
     return;
   }
@@ -1217,9 +1317,26 @@ async function judgeTurn(turn) {
       try { await listen(); } catch { /* the resume button stays available */ }
     }
     if (result.type === 'stop' || result.finished) publishEntry(result.entry);
-    if (result.say) await say(result.say);
+    if (result.wordOnly && result.say) {
+      show(result.say, `Word practice: ${result.say}`);
+      await speak(result.say, { coach: true });
+    } else if (result.say && commandUsesCoachVoice(result)) await say(result.say, { coach: true });
+    else if (result.say) await say(result.say);
     if (result.type === 'stop' || result.finished) await finishSession(result.entry);
     else if (result.entry) savedDeps.save(result.entry);
+    return;
+  }
+  if (plan.type === 'word') {
+    show(plan.showLine, plan.showSub || '');
+    showHeard(plan.heardLine || '');
+    if (plan.resumePhrase) {
+      if (plan.cue) await speak(plan.cue, { coach: true });
+      if (plan.model && plan.model !== plan.cue) await speak(plan.model);
+    } else if (plan.model) {
+      const played = plan.slice ? await speakWordSlice(plan.model, plan.slice) : false;
+      if (!played) await speak(plan.model, { coach: true });
+    }
+    if (plan.checkpoint) checkpoint();
     return;
   }
   if (plan.type === 'ignored') return;
@@ -1227,26 +1344,30 @@ async function judgeTurn(turn) {
   lastFeedback = plan.showSub || '';
   if (plan.praise) {
     lastPraiseLine = plan.praise;
-    await say(plan.passNote ? `${plan.praise} ${plan.passNote}` : plan.praise);
+    await say(plan.passNote ? `${plan.praise} ${plan.passNote}` : plan.praise, { coach: true });
   }
   if (plan.feedbackText) {
     lastCoachLine = plan.feedbackText;
     show(plan.feedbackText, prompt || '');
-    await speak(plan.feedbackText);
+    await speak(plan.feedbackText, { coach: true });
   }
   for (const line of plan.extra) {
     if (!session || session.status().stopped || hiddenByPage) return;
-    await say(line);
+    await say(line, { coach: true });
   }
   if (plan.checkpoint) checkpoint();
   showHeard(plan.heardLine);
   if (!plan.finished) show(plan.showLine, lastFeedback);
-  if (plan.follow && session && !session.status().stopped && !hiddenByPage) await say(plan.follow);
+  if (plan.cue && session && !session.status().stopped && !hiddenByPage) await speak(plan.cue, { coach: true });
+  if (plan.slice && plan.follow && session && !session.status().stopped && !hiddenByPage) {
+    const played = await speakWordSlice(plan.follow, plan.slice);
+    if (!played) await say(plan.follow);
+  } else if (plan.follow && session && !session.status().stopped && !hiddenByPage) await say(plan.follow);
   if (plan.finished && session && !hiddenByPage) {
     session.markEnded();
     const entry = session.finalEntry(clock ? clock() : Date.now());
     publishEntry(entry);
-    await say('Stopping. I saved this drive.');
+    await say('Stopping. I saved this drive.', { coach: true });
     await finishSession(entry);
   }
 }
@@ -1258,6 +1379,7 @@ function pushCaptured(input, ctx) {
   copy.set(input);
   const samples = ctx.sampleRate === SAMPLE_RATE ? copy : resampleLinear(copy, ctx.sampleRate, SAMPLE_RATE);
   detector?.push(samples);
+  if (!speaking) pitchLane?.pushSamples(samples, SAMPLE_RATE);
   let sum = 0;
   for (let i = 0; i < copy.length; i++) sum += copy[i] * copy[i];
   showLevel(Math.sqrt(sum / (copy.length || 1)));
@@ -1342,6 +1464,10 @@ async function attachCapture(ctx, generation) {
 }
 
 async function listen(alreadyOpen) {
+  if (audioReleased) {
+    alreadyOpen?.getTracks?.().forEach(track => track.stop());
+    return;
+  }
   const ctx = await context();
   releaseGraph();
   const generation = micGeneration;
@@ -1382,7 +1508,7 @@ async function framesFlowing(since, ms = FLOW_MS) {
 // Rebuild capture without asking the driver to tap. If iOS refuses a new microphone
 // outside a gesture, fall back to the tap.
 function recover() {
-  if (recovering || !session || session.status().stopped || hiddenByPage || userPaused || fileTest) return recovering;
+  if (audioReleased || recovering || !session || session.status().stopped || hiddenByPage || userPaused || fileTest) return recovering;
   recovering = (async () => {
     try {
       const since = Date.now();
@@ -1461,13 +1587,9 @@ function loadDriveVoice() {
 function paintDriveVoice() {
   const voice = DRIVE_VOICES[driveVoiceId] || DRIVE_VOICES[COACH_VOICE];
   const note = el('driveVoiceNote');
-  if (note) {
-    note.textContent = practiceMode === 'japanese'
-      ? 'The sentence is spoken in Japanese on this phone. Coaching still uses your voice goal.'
-      : voice.note;
-  }
+  if (note) note.textContent = voice.note;
   const kicker = el('coachKicker');
-  if (kicker) kicker.textContent = practiceMode === 'japanese' && session && !session.status().stopped ? 'DRIVE COACH · JAPANESE' : voice.kicker;
+  if (kicker) kicker.textContent = voice.kicker;
   const switchButton = el('coachVoiceSwitch');
   if (switchButton) switchButton.textContent = voice.switchTo;
   const box = el('driveVoices');
@@ -1479,9 +1601,12 @@ function paintDriveVoice() {
   }
 }
 
+function loadPracticeMode() {
+  practiceMode = readPracticeMode(globalThis.localStorage);
+}
+
 function paintPracticeMode() {
   const conversing = practiceMode === 'conversation';
-  const japanese = practiceMode === 'japanese';
   const box = el('driveModes');
   if (box && typeof box.querySelectorAll === 'function') {
     for (const button of box.querySelectorAll('[data-drive-mode]')) {
@@ -1491,24 +1616,20 @@ function paintPracticeMode() {
   }
   const note = el('driveLengthNote');
   if (note) {
-    note.textContent = japanese
-      ? 'One Japanese sentence at a time. Variations stay on that sentence, then the next one starts. Three tries each, until you tap End practice.'
-      : conversing
-        ? 'Conversation asks a short question, then listens for up to about thirty seconds. A two second pause ends the answer. It runs until you tap End practice.'
-        : 'There is no 20, 30, or 40 minute session. Phrases run from easiest to hardest, three tries each, until you tap End practice or finish the bank.';
+    note.textContent = conversing
+      ? 'Conversation asks a short question, then listens for up to about thirty seconds. A two second pause ends the answer. It runs until you tap End practice.'
+      : 'There is no 20, 30, or 40 minute session. Phrases run from easiest to hardest, three tries each, until you tap End practice or finish the bank.';
   }
   const startNote = el('driveStartNote');
   if (startNote) {
-    startNote.textContent = japanese
-      ? 'After you start, you hear one Japanese sentence and say it back. Three tries, then a small change to that same sentence. Say next, repeat, pause, how am I doing, or end practice. End practice saves the session.'
-      : conversing
-        ? 'After you start, she asks a short question. Answer in your own words. A two second pause, or Done talking, ends the answer. End practice stops the session. The screen stays on until you end it. Switching apps pauses the coach until you come back.'
-        : 'After you start, talk through the lines from easiest to hardest. Three tries, then the next phrase. Say next, repeat, pause, how am I doing, practice voice, main voice, or end practice. End practice stops the whole session. The screen stays on until you end it. Switching apps pauses the coach until you come back.';
+    startNote.textContent = conversing
+      ? 'After you start, she asks a short question. Answer in your own words. A two second pause, or Done talking, ends the answer. End practice stops the session. The screen stays on until you end it. Switching apps pauses the coach until you come back.'
+      : 'After you start, talk through the lines from easiest to hardest. Three tries, then the next phrase. Say next, repeat, pause, how am I doing, practice voice, main voice, or end practice. End practice stops the whole session. The screen stays on until you end it. Switching apps pauses the coach until you come back.';
   }
   const lines = el('driveLines');
-  if (lines) lines.hidden = conversing || japanese;
+  if (lines) lines.hidden = conversing;
   const voiceLabel = el('driveVoiceLabel');
-  if (voiceLabel) voiceLabel.textContent = japanese ? 'COACHING VOICE' : 'VOICE TO MATCH';
+  if (voiceLabel) voiceLabel.textContent = 'VOICE TO MATCH';
   const done = el('coachDone');
   if (done && (!session || session.status().stopped)) done.hidden = !conversing;
   paintDriveVoice();
@@ -1525,8 +1646,7 @@ function bindPracticeMode() {
     for (const button of box.querySelectorAll('[data-drive-mode]')) {
       button.onclick = () => {
         if (session && !session.status().stopped) return;
-        const picked = button.dataset.driveMode;
-        practiceMode = picked === 'conversation' ? 'conversation' : picked === 'japanese' ? 'japanese' : 'phrases';
+        practiceMode = writePracticeMode(globalThis.localStorage, button.dataset.driveMode);
         paintPracticeMode();
       };
     }
@@ -1585,29 +1705,76 @@ function selectDriveVoice(id, { announce = false } = {}) {
   speak(line);
 }
 
+function speechUnlocked() {
+  const synth = globalThis.speechSynthesis;
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return Promise.resolve(true);
+  return new Promise(resolve => {
+    let done = false;
+    const finish = ok => { if (!done) { done = true; resolve(ok); } };
+    const utterance = new SpeechSynthesisUtterance(' ');
+    utterance.volume = 0;
+    utterance.onstart = () => finish(true);
+    utterance.onend = () => finish(true);
+    utterance.onerror = () => finish(false);
+    setTimeout(() => finish(false), 400);
+    try { synth.speak(utterance); } catch { finish(false); }
+  });
+}
+
+/** Opens Drive and starts it when the browser allows. Otherwise the whole screen is the tap. */
+export async function requestDriveAutostart() {
+  loadPracticeMode();
+  paintPracticeMode();
+  const gate = el('coachTapStart');
+  const showGate = () => { if (gate) gate.hidden = false; };
+  const hideGate = () => { if (gate) gate.hidden = true; };
+  audioReleased = false;
+  let mic = null;
+  try {
+    const ctx = ensureContext();
+    if (!ctx) return showGate();
+    await ctx.resume().catch(() => {});
+    if (ctx.state !== 'running' || !navigator.mediaDevices?.getUserMedia) return showGate();
+    mic = await navigator.mediaDevices.getUserMedia({ audio: RAW_MIC });
+    if (!(await speechUnlocked()) || ctx.state !== 'running') {
+      mic.getTracks().forEach(track => track.stop());
+      return showGate();
+    }
+    hideGate();
+    startDrive(mic);
+  } catch {
+    mic?.getTracks?.().forEach(track => track.stop());
+    showGate();
+  }
+}
+
 export function mountDriveCoach(deps) {
   savedDeps = deps;
   fileTest = new URLSearchParams(location.search).has('coachTest');
   el('coachTestRow').hidden = !fileTest;
   loadDriveVoice();
+  loadPracticeMode();
+  ensurePitchLane();
   bindDriveVoiceControls();
   bindPracticeMode();
   paintDriveVoice();
   paintPracticeMode();
-  const clicked = () => {
+  startDrive = alreadyOpen => {
+    audioReleased = false;
     const resumed = Boolean(session && !session.status().stopped);
     ensureSession();
     // A previous denial left the coach paused. This tap is the new start.
     userPaused = false;
     const opening = openingLine(session.prompt(), { resumed, voice: driveVoiceId });
     const ctx = ensureContext();
+    if (!ctx) return;
     // Cover the sheet before it exists. The statechange it causes must not pause the coach.
     starting = true;
-    awaitingPermission = !fileTest && Boolean(navigator.mediaDevices?.getUserMedia);
+    awaitingPermission = !fileTest && !alreadyOpen && Boolean(navigator.mediaDevices?.getUserMedia);
     // Unlock output and choose play-and-record before the prompt, still inside this tap.
     armOutput(ctx);
-    let micPromise = null;
-    if (awaitingPermission) {
+    let micPromise = alreadyOpen ? Promise.resolve(alreadyOpen) : null;
+    if (!alreadyOpen && awaitingPermission) {
       try { micPromise = navigator.mediaDevices.getUserMedia({ audio: RAW_MIC }); }
       catch (error) { micPromise = Promise.reject(error); }
     }
@@ -1624,8 +1791,17 @@ export function mountDriveCoach(deps) {
       show('The microphone did not start.', error.message || 'Tap to continue.');
     });
   };
+  const clicked = () => startDrive(null);
   el('startCoach').onclick = clicked;
   el('coachResume').onclick = clicked;
+  const tap = el('coachTapStart');
+  if (tap && !tap.dataset?.bound) {
+    tap.onclick = () => {
+      tap.hidden = true;
+      startDrive(null);
+    };
+    if (tap.dataset) tap.dataset.bound = '1';
+  }
   el('coachFile').onchange = () => {
     const ready = (!session || session.status().stopped) ? ensureStayAwake().arm() : null;
     consumeFile(el('coachFile').files?.[0], ready);
@@ -1638,17 +1814,31 @@ export function mountDriveCoach(deps) {
       publishEntry(session?.finalEntry?.());
     });
   }
-  navigator.mediaDevices?.addEventListener?.('devicechange', () => {
-    if (!session || session.status().stopped || hiddenByPage || userPaused) return;
+  deviceChangeHandler = () => {
+    if (audioReleased || !session || session.status().stopped || hiddenByPage || userPaused) return;
     // The permission grant itself changes the route while the microphone is still opening.
     if (!stream || startupCoversInterruption({ awaitingPermission, starting, micOpenedAt, now: Date.now() })) return;
     recover();
-  });
+  };
+  navigator.mediaDevices?.addEventListener?.('devicechange', deviceChangeHandler);
   window.addEventListener('online', () => {
     const flushed = session?.flushSaves(true);
     for (const entry of flushed?.sent || []) deps.save(entry);
   });
+  const focus = el('coachFocus');
+  if (focus && !focus.dataset?.bound) {
+    focus.onclick = () => {
+      const on = !readPitchLane(globalThis.localStorage);
+      writePitchLane(globalThis.localStorage, on);
+      ensurePitchLane();
+    };
+    if (focus.dataset) focus.dataset.bound = '1';
+  }
   window.__liltDriveCoach = {
+    setPitchLane(on) {
+      writePitchLane(globalThis.localStorage, on);
+      ensurePitchLane();
+    },
     feed(samples, sampleRate = SAMPLE_RATE) {
       const audio = sampleRate === SAMPLE_RATE ? samples : resampleLinear(samples, sampleRate, SAMPLE_RATE);
       detector?.push(audio);
@@ -1675,15 +1865,14 @@ function ensureSession() {
     problems.textContent = '';
   }
   const conversing = practiceMode === 'conversation';
-  const japanese = practiceMode === 'japanese';
   const switchButton = el('coachVoiceSwitch');
-  if (switchButton) switchButton.hidden = japanese;
+  if (switchButton) switchButton.hidden = false;
   session = createCoachSession({
     plannedMinutes: savedDeps.getPlanned(),
     routineId: savedDeps.getRoutine(),
-    lines: conversing ? [] : japanese ? japaneseLines() : savedDeps.getLines(),
+    lines: conversing ? [] : savedDeps.getLines(),
     now: Date.now(),
-    practice: conversing ? 'conversation' : japanese ? 'japanese' : 'phrases'
+    practice: conversing ? 'conversation' : 'phrases'
   });
   detector = createTurnDetector({
     sampleRate: SAMPLE_RATE,
@@ -1697,10 +1886,8 @@ function ensureSession() {
   if (commands) {
     commands.hidden = false;
     commands.textContent = conversing
-      ? 'Answer in your own words. A two second pause, or Done talking, ends the answer. You can say next, pause, or end practice.'
-      : japanese
-        ? 'Say the Japanese sentence. You can say next phrase, say it again, pause, how am I doing, or end practice. End practice stops the session.'
-        : 'You can say next phrase, say it again, pause, how am I doing, practice voice, main voice, or end practice. End practice stops the session.';
+      ? 'Answer in your own words. A two second pause, or Done talking, ends the answer. You can say next, pause, switch voice, or end practice.'
+      : 'You can say next phrase, say it again, pause, how am I doing, switch voice, Aurora, Bella, or end practice. End practice stops the session.';
   }
   lastFeedback = '';
   statusHeld = false;
@@ -1735,7 +1922,7 @@ async function begin(ready, micPromise = null, { opening = '', spoken = null } =
   hiddenByPage = false;
   const resumeButton = el('coachResume');
   if (resumeButton) resumeButton.hidden = true;
-  const listening = session.status().mode === 'japanese' ? '' : 'I am listening.';
+  const listening = 'I am listening.';
   show(session.prompt() || 'Free talk whenever you are ready.', lastFeedback || listening);
   try {
     if (fileTest) {

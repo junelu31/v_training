@@ -394,6 +394,22 @@ export function median(values) {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** Medians Drive and Practice both keep. Missing measures stay NaN, never zero. */
+export function voicedSummary(frames = []) {
+  const voiced = (Array.isArray(frames) ? frames : []).filter(frame => frame && frame.voiced);
+  const pick = key => median(voiced.map(frame => frame[key]));
+  const f2Values = voiced.map(frame => (Number.isFinite(frame.f2Local) ? frame.f2Local : frame.f2));
+  return {
+    hz: pick('hz'),
+    brightness: pick('brightness'),
+    f2: median(f2Values),
+    h1h2: pick('h1h2'),
+    tilt: pick('tilt'),
+    fry: voiced.length ? voiced.filter(frame => frame.fry >= 0.45).length / voiced.length : NaN,
+    voiced: voiced.length
+  };
+}
+
 export function analyzePcm(samples, sampleRate = SAMPLE_RATE, { octave = false } = {}) {
   const filtered = precondition(samples, sampleRate);
   const rough = [];
