@@ -77,6 +77,7 @@ test('a localized miss starts word practice and does not spend another phrase tr
   assert.equal(plan.type, 'word');
   assert.equal(plan.resumePhrase, false);
   assert.equal(plan.model, 'need');
+  assert.ok(plan.feedbackText, 'a word drill cleared the coaching line');
   assert.notEqual(plan.model, phrase);
   assert.equal(plan.follow, 'need');
   assert.match(plan.showSub, /Word practice: need/);

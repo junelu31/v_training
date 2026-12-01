@@ -199,11 +199,12 @@ export function createPitchLane(canvas, { floorHz = 160 } = {}) {
   let target = null;
   let live = [];
   let liveOnset = null;
-  let lastFormantAt = 0;
   let held = { f2: null, h1h2: null };
   const ring = [];
   let ringSamples = 0;
   const maxRing = 16000;
+  // 80 ms at 16 kHz. Shorter than that and the vowel has no formant frame. Never under 60 ms.
+  const formantHop = Math.round(SAMPLE_RATE * 0.08);
 
   function stop() {
     enabled = false;
@@ -228,22 +229,54 @@ export function createPitchLane(canvas, { floorHz = 160 } = {}) {
     liveOnset = null;
   }
 
-  function pushSamples(samples, sampleRate, now = performance.now()) {
+  function pushSamples(samples, sampleRate) {
     if (!enabled || !samples?.length) return;
-    ring.push({ samples, sampleRate });
-    ringSamples += samples.length;
-    while (ringSamples > maxRing && ring.length > 1) ringSamples -= ring.shift().samples.length;
-    const hop = samples.length >= 512 ? samples.subarray(samples.length - Math.min(samples.length, 1024)) : samples;
-    const measureFormant = now - lastFormantAt > 50;
-    if (measureFormant) lastFormantAt = now;
-    const reading = readLiveHop(hop, sampleRate, { ...held, measureFormant });
-    if (Number.isFinite(reading.f2)) held.f2 = reading.f2;
-    if (Number.isFinite(reading.h1h2)) held.h1h2 = reading.h1h2;
-    if (!reading.voiced) return;
-    const t = now / 1000;
-    if (liveOnset == null) liveOnset = t;
-    live.push({ t: t - liveOnset, hz: reading.hz, f2: held.f2, h1h2: held.h1h2 });
-    if (live.length > 900) live.splice(0, live.length - 900);
+    const pcm = sampleRate === SAMPLE_RATE ? samples : resampleLinear(samples, sampleRate, SAMPLE_RATE);
+    ring.push(pcm);
+    ringSamples += pcm.length;
+    while (ringSamples > maxRing && ring.length > 1) ringSamples -= ring.shift().length;
+    schedule();
+  }
+
+  function takeHop() {
+    if (ringSamples < formantHop) return null;
+    const parts = [];
+    let need = formantHop;
+    while (need > 0 && ring.length) {
+      const head = ring[0];
+      if (head.length <= need) {
+        parts.push(ring.shift());
+        ringSamples -= head.length;
+        need -= head.length;
+      } else {
+        parts.push(head.subarray(0, need));
+        ring[0] = head.subarray(need);
+        ringSamples -= need;
+        need = 0;
+      }
+    }
+    const hop = new Float32Array(formantHop - need);
+    let offset = 0;
+    for (const part of parts) {
+      hop.set(part, offset);
+      offset += part.length;
+    }
+    return hop;
+  }
+
+  function drain(now) {
+    try {
+      const hop = takeHop();
+      if (!hop || hop.length < formantHop) return;
+      const reading = readLiveHop(hop, SAMPLE_RATE, { ...held, measureFormant: true });
+      if (Number.isFinite(reading.f2)) held.f2 = reading.f2;
+      if (Number.isFinite(reading.h1h2)) held.h1h2 = reading.h1h2;
+      if (!reading.voiced) return;
+      const t = now / 1000;
+      if (liveOnset == null) liveOnset = t;
+      live.push({ t: t - liveOnset, hz: reading.hz, f2: held.f2, h1h2: held.h1h2 });
+      if (live.length > 900) live.splice(0, live.length - 900);
+    } catch { /* a formant miss must not stop the microphone callback */ }
   }
 
   function schedule() {
@@ -251,6 +284,7 @@ export function createPitchLane(canvas, { floorHz = 160 } = {}) {
     const tick = () => {
       raf = 0;
       if (!enabled) return;
+      drain(typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now());
       paint();
       raf = requestAnimationFrame(tick);
     };
@@ -273,7 +307,17 @@ export function createPitchLane(canvas, { floorHz = 160 } = {}) {
     paintLanes(ctx, w, h, { target, live, floorHz });
   }
 
-  return { setEnabled, setTarget, pushSamples, stop, paint, isEnabled: () => enabled };
+  return {
+    setEnabled,
+    setTarget,
+    pushSamples,
+    stop,
+    paint,
+    drain,
+    isEnabled: () => enabled,
+    livePoints: () => live.slice(),
+    queuedSamples: () => ringSamples
+  };
 }
 
 export function paintLanes(ctx, width, height, { target, live = [], floorHz = 160 } = {}) {

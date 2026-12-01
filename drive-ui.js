@@ -595,17 +595,17 @@ function stopSpeech() {
   window.speechSynthesis?.cancel();
 }
 
-async function playPart(part, token, bank, breath = false, coach = false) {
+async function playPart(part, token, bank, breath = false, coach = false, coachStandIn = true) {
   if (part.clip) {
     const result = await playClip(clipIn(bank, part.clip), token, breath);
     if (result === 'played') return true;
     // A route cut is not a missing clip. Device speech would hide the replay.
     if (result !== 'missing') return false;
-    if (coach) return false;
+    if (coach) return coachStandIn ? playAuroraStandIn(token) : false;
     return token === speechToken && speakDevice(part.clip.replace(/^~/, ''));
   }
-  // Coach lines stay on Aurora. A missing clip is listed for baking instead of another voice.
-  if (coach) return false;
+  // Coach audio stays on Aurora. A missing line plays a baked Aurora clip, never device speech.
+  if (coach) return coachStandIn ? playAuroraStandIn(token) : false;
   const bytes = await cloudSpeech(part.text);
   if (token !== speechToken) return false;
   if (bytes && await playDecoded(bytes.body, token, breath)) return true;
@@ -613,12 +613,32 @@ async function playPart(part, token, bank, breath = false, coach = false) {
   return speakDevice(part.text);
 }
 
-async function runPlan(plan, token, bank, breath = false, coach = false) {
+const AURORA_CUE_FALLBACKS = ['Again.', 'Listen.', 'Try it again with me.'];
+
+async function playAuroraStandIn(token) {
+  if (token !== speechToken || audioReleased) return false;
+  const phrase = session?.prompt?.() || '';
+  const urls = [];
+  const phraseUrl = phrase ? clipIn(VOICE_CLIPS, phrase) : '';
+  if (phraseUrl) urls.push(phraseUrl);
+  for (const line of AURORA_CUE_FALLBACKS) {
+    const url = clipIn(VOICE_CLIPS, line);
+    if (url && !urls.includes(url)) urls.push(url);
+  }
+  for (const url of urls) {
+    if (token !== speechToken) return false;
+    const result = await playClip(url, token, false);
+    if (result === 'played') return true;
+  }
+  return false;
+}
+
+async function runPlan(plan, token, bank, breath = false, coach = false, coachStandIn = true) {
   let ok = true;
   let lead = breath;
   for (const part of plan) {
     if (token !== speechToken) return false;
-    ok = (await playPart(part, token, bank, lead, coach)) && ok;
+    ok = (await playPart(part, token, bank, lead, coach, coachStandIn)) && ok;
     lead = false;
   }
   return ok && token === speechToken;
@@ -670,17 +690,18 @@ async function playBreathOnly(token) {
 async function finishSpeech(text, token, bank, options = {}) {
   const breath = wantsBreath(text);
   const coach = Boolean(options.coach);
+  const coachStandIn = options.standIn !== false;
   try {
     const has = speechHasClip(text, key => Boolean(clipIn(bank, key)));
     const plan = () => planSpeech(text, has);
-    let ok = await runPlan(plan(), token, bank, breath, coach);
+    let ok = await runPlan(plan(), token, bank, breath, coach, coachStandIn);
     // The sheet can stop a source that had already started. Say the whole line once it can run.
     if (!ok && token === speechToken && !hiddenByPage && audioContext && audioContext.state !== 'closed') {
       try { activeSource?.stop(); } catch { /* already stopped */ }
       if (activeSource) activeSource = null;
       window.speechSynthesis?.cancel();
       if (audioContext.state !== 'running') await whenRunning(audioContext, token);
-      if (token === speechToken && audioContext.state === 'running') ok = await runPlan(plan(), token, bank, breath, coach);
+      if (token === speechToken && audioContext.state === 'running') ok = await runPlan(plan(), token, bank, breath, coach, coachStandIn);
     }
     await new Promise(resolve => setTimeout(resolve, SPEECH_TAIL_MS));
     return Boolean(ok && token === speechToken);
@@ -699,24 +720,38 @@ async function say(text, options = {}) {
   await speak(text, options);
 }
 
+let lastCoachClip = null;
+
+function publishClipContour(clip = lastCoachClip) {
+  try {
+    if (!pitchLane?.isEnabled() || !clip?.samples) return;
+    const known = cachedContour(clip.url);
+    if (known) {
+      pitchLane.setTarget(known);
+      return;
+    }
+    const contour = extractContours(clip.samples, clip.sampleRate || SAMPLE_RATE);
+    cacheContour(clip.url, contour);
+    pitchLane.setTarget(contour);
+  } catch { /* a contour miss must not stop playback */ }
+}
+
 function noteClipContour(url, buffer) {
-  if (!pitchLane?.isEnabled() || !url || !buffer?.getChannelData) return;
-  const known = cachedContour(url);
-  if (known) {
-    pitchLane.setTarget(known);
-    return;
-  }
-  const copy = new Float32Array(buffer.length);
-  copy.set(buffer.getChannelData(0));
-  const contour = extractContours(copy, buffer.sampleRate || SAMPLE_RATE);
-  cacheContour(url, contour);
-  pitchLane.setTarget(contour);
+  try {
+    if (!url || !buffer?.getChannelData) return;
+    const copy = new Float32Array(buffer.length);
+    copy.set(buffer.getChannelData(0));
+    lastCoachClip = { url, samples: copy, sampleRate: buffer.sampleRate || SAMPLE_RATE };
+    if (!pitchLane?.isEnabled()) return;
+    publishClipContour(lastCoachClip);
+  } catch { /* keep the clip playing */ }
 }
 
 function ensurePitchLane() {
   if (!pitchLane) pitchLane = createPitchLane(el('coachPitchLane'));
   const on = readPitchLane(globalThis.localStorage);
   pitchLane.setEnabled(on);
+  if (on) publishClipContour();
   const button = el('coachFocus');
   if (button) button.setAttribute('aria-pressed', on ? 'true' : 'false');
   return pitchLane;
@@ -913,33 +948,43 @@ async function releaseLiveAudio() {
   });
 }
 
-async function speakWordSlice(word, slice) {
+export async function speakWordSlice(word, slice) {
   const phrase = session?.prompt?.() || '';
-  const url = clipUrl(phrase);
+  const url = clipIn(VOICE_CLIPS, phrase);
   if (!url || !slice || audioReleased) return false;
+  let token = 0;
   try {
     const ctx = ensureContext();
     if (!ctx) return false;
+    stopSpeech();
+    token = speechToken;
+    speaking = true;
+    detector?.setSpeaking(true);
+    if (!(await whenRunning(ctx, token))) return false;
     const decoded = await bufferFor(ctx, url);
+    if (token !== speechToken) return false;
     const rate = decoded.sampleRate || ctx.sampleRate;
     const start = Math.max(0, Math.floor(slice.start * rate));
     const end = Math.min(decoded.length, Math.ceil(slice.end * rate));
     if (!(end > start)) return false;
-    const cut = ctx.createBuffer(decoded.numberOfChannels, end - start, rate);
-    for (let channel = 0; channel < decoded.numberOfChannels; channel += 1) {
+    const cut = ctx.createBuffer(decoded.numberOfChannels || 1, end - start, rate);
+    for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel += 1) {
       cut.copyToChannel(decoded.getChannelData(channel).subarray(start, end), channel);
     }
-    stopSpeech();
-    const token = speechToken;
-    speaking = true;
-    detector?.setSpeaking(true);
-    const played = await startBuffer(ctx, cut, token);
-    speaking = false;
-    if (!judging) detector?.setSpeaking(false);
-    return Boolean(played);
+    if (ctx.state !== 'running') return false;
+    return Boolean(await startBuffer(ctx, cut, token));
   } catch {
     return false;
+  } finally {
+    if (token && token === speechToken) {
+      speaking = false;
+      if (!judging) detector?.setSpeaking(false);
+    }
   }
+}
+
+export async function playCoachText(text, options = {}) {
+  return speak(text, { ...options, coach: true });
 }
 
 async function endPractice() {
@@ -1237,7 +1282,7 @@ export function planCoachTurn({
       model: word,
       praise: '',
       passNote: '',
-      feedbackText: '',
+      feedbackText,
       cue: '',
       extra: [],
       follow: word,
@@ -1328,14 +1373,15 @@ async function judgeTurn(turn) {
     return;
   }
   if (plan.type === 'word') {
-    show(plan.showLine, plan.showSub || '');
+    const card = [plan.showSub, plan.feedbackText].filter(Boolean).join(' ');
+    show(plan.showLine, card);
     showHeard(plan.heardLine || '');
     if (plan.resumePhrase) {
       if (plan.cue) await speak(plan.cue, { coach: true });
       if (plan.model && plan.model !== plan.cue) await speak(plan.model);
     } else if (plan.model) {
-      const played = plan.slice ? await speakWordSlice(plan.model, plan.slice) : false;
-      if (!played) await speak(plan.model, { coach: true });
+      if (plan.feedbackText) await speak(plan.feedbackText, { coach: true, standIn: false });
+      await speak(plan.model, { coach: true });
     }
     if (plan.checkpoint) checkpoint();
     return;
@@ -1362,7 +1408,7 @@ async function judgeTurn(turn) {
   if (plan.cue && session && !session.status().stopped && !hiddenByPage) await speak(plan.cue, { coach: true });
   if (plan.slice && plan.follow && session && !session.status().stopped && !hiddenByPage) {
     const played = await speakWordSlice(plan.follow, plan.slice);
-    if (!played) await say(plan.follow);
+    if (!played) await speak(plan.follow, { coach: true });
   } else if (plan.follow && session && !session.status().stopped && !hiddenByPage) await say(plan.follow);
   if (plan.finished && session && !hiddenByPage) {
     session.markEnded();
@@ -1402,6 +1448,7 @@ function attachScriptCapture(ctx, generation, { direct }) {
   processor = node;
   processor.onaudioprocess = event => {
     if (generation !== micGeneration) return;
+    try {
     const mixed = mixBuffer(event.inputBuffer);
     if (mixed.length) pushCaptured(mixed, ctx);
     // One non-zero sample keeps Safari pulling the node. The mic itself stays out of the speaker.
@@ -1411,6 +1458,7 @@ function attachScriptCapture(ctx, generation, { direct }) {
       output.fill(0);
       if (output.length) output[0] = 1e-4;
     }
+    } catch { /* the microphone callback keeps running */ }
   };
   // iOS runs this callback only into the destination, and only while some source
   // is still scheduled. The prompt is a one-shot, so a silent loop keeps the
