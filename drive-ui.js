@@ -15,6 +15,13 @@ import { afterMicRequest, bufferPlayed, interruptionHeld, micFailureCopy, mixCha
 
 export { createDriveSession };
 
+/** Coaching replies stay on Aurora. A practice sentence uses the selected voice. A drill-word repeat uses the Aurora word clip. */
+export function commandUsesCoachVoice(result = {}) {
+  if (result.wordOnly) return true;
+  if (result.finished) return true;
+  return result.type === 'pause' || result.type === 'resume' || result.type === 'stop' || result.type === 'summary' || result.type === 'free';
+}
+
 let audioContext = null;
 let silentGain = null;
 let detector = null;
@@ -1036,11 +1043,13 @@ export function planCoachTurn({
       extra: [],
       follow: '',
       say: result.say || '',
+      wordOnly: Boolean(result.wordOnly),
+      coachVoice: commandUsesCoachVoice(result),
       heardLine: 'Heard you.',
       statusHeld: noisyStatusHeld,
       checkpoint: false,
-      showLine: '',
-      showSub: ''
+      showLine: result.wordOnly ? (result.say || '') : '',
+      showSub: result.wordOnly ? `Word practice: ${result.say}` : ''
     };
   }
   if (drillNow) {
@@ -1290,7 +1299,11 @@ async function judgeTurn(turn) {
       try { await listen(); } catch { /* the resume button stays available */ }
     }
     if (result.type === 'stop' || result.finished) publishEntry(result.entry);
-    if (result.say) await say(result.say, { coach: true });
+    if (result.wordOnly && result.say) {
+      show(result.say, `Word practice: ${result.say}`);
+      await speak(result.say, { coach: true });
+    } else if (result.say && commandUsesCoachVoice(result)) await say(result.say, { coach: true });
+    else if (result.say) await say(result.say);
     if (result.type === 'stop' || result.finished) await finishSession(result.entry);
     else if (result.entry) savedDeps.save(result.entry);
     return;

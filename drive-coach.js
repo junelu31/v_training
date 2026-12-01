@@ -1592,7 +1592,11 @@ export function createCoachSession({
         }
         return { type: 'next', say: next };
       }
-      if (name === 'repeat') return { type: 'repeat', say: prompt() || 'Say that once more.' };
+      if (name === 'repeat') {
+        const drillWord = wordDrill?.words?.[wordDrill.index];
+        if (drillWord) return { type: 'repeat', say: drillWord, wordOnly: true };
+        return { type: 'repeat', say: prompt() || 'Say that once more.' };
+      }
       if (name === 'summary') return { type: 'summary', say: spokenSummary() };
       if (name === 'free') {
         if (mode === 'conversation') return { type: 'free', say: prompt() };
