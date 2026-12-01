@@ -486,18 +486,18 @@ function spokenIssues(word) {
   return SPEAK_ORDER.filter(issue => word.flags.some(flag => flag.issue === issue && flag.speak));
 }
 
-/** A prompt word swapped for a different one. A short prefix is not a misread. */
+/** A prompt word swapped for a different one. A short prefix is not a misread. Dashes split like a drill, and a hum is not an extra word. */
 export function misreadWord(prompt, transcript) {
-  const expected = tokenizePrompt(prompt);
-  const said = tokenizePrompt(transcript);
+  const expected = drillWords(prompt);
+  const said = drillWords(transcript);
   if (!expected.length || !said.length) return '';
-  const saidSet = new Set(said.map(word => word.toLowerCase()));
-  const expectedSet = new Set(expected.map(word => word.toLowerCase()));
-  if (!expected.some(word => saidSet.has(word.toLowerCase()))) return '';
-  const prefix = said.every((word, index) => expected[index]?.toLowerCase() === word.toLowerCase());
+  const saidSet = new Set(said.map(wordKey));
+  const expectedSet = new Set(expected.map(wordKey));
+  if (!expected.some(word => saidSet.has(wordKey(word)))) return '';
+  const prefix = said.every((word, index) => wordKey(expected[index] || '') === wordKey(word));
   if (prefix) return '';
-  const missing = expected.filter(word => !saidSet.has(word.toLowerCase()));
-  const extra = said.filter(word => !expectedSet.has(word.toLowerCase()));
+  const missing = expected.filter(word => !saidSet.has(wordKey(word)));
+  const extra = said.filter(word => !expectedSet.has(wordKey(word)));
   if (!missing.length || !extra.length) return '';
   return missing[0];
 }

@@ -7,6 +7,7 @@ import {
   gradeWordTake,
   localizedDrillWords,
   clipSliceForWord,
+  misreadWord,
   MAX_WORD_TRIES,
   shouldLeavePhrase
 } from '../drive-coach.js';
@@ -232,6 +233,37 @@ test('every drillable word in the phrase bank and conversation prompts passes on
     }
   }
   assert.ok(seen.size > 40);
+});
+
+test('a normal reading of a dashed sentence is not a misread and can be achieved', async () => {
+  globalThis.window = globalThis.window || {};
+  await import('../course.js');
+  const drills = globalThis.window.COURSE_CONTENT.drills;
+  const phrase = id => drills.find(drill => drill.id === id).phrase;
+  const opening = phrase('reset');
+  assert.equal(misreadWord(opening, 'Mmm maybe we meet near noon'), '');
+  assert.equal(misreadWord(opening, 'maybe we meet near noon'), '');
+  assert.equal(misreadWord(opening, 'Mmm um maybe we meet near noon'), '');
+  assert.equal(misreadWord(opening, 'Mmm maybe we meet near moon'), 'noon');
+  for (const id of ['pitch', 'emotion', 'transition']) {
+    const line = phrase(id);
+    const heard = line.replace(/[\u2010\u2011\u2012\u2013\u2014\u2015-]/g, ' ');
+    assert.equal(misreadWord(line, heard), '', line);
+  }
+  const session = createCoachSession({ lines: [opening, 'See you then.'], now: 0 });
+  const plan = planCoachTurn({
+    session,
+    turn: take(burst({ hz: 180, f2: 1900, h1h2: 1, tilt: -5 }, 12)),
+    heard: 'Mmm maybe we meet near noon',
+    goal,
+    at: 1000
+  });
+  assert.notEqual(plan.type, 'word');
+  assert.equal(session.status().wordDrill, '');
+  assert.equal(session.prompt(), 'See you then.');
+  const wrap = session.wrapUp();
+  assert.equal(wrap.achieved, 1);
+  assert.equal(wrap.attempted, 1);
 });
 
 test('a coaching note is not a pass, replays the sentence, and the wrap agrees', () => {
