@@ -94,6 +94,7 @@ function show(line, sub = '') {
   if (!overlay) return;
   const wasHidden = overlay.hidden;
   overlay.hidden = false;
+  hideTapGate();
   const lineNode = el('coachLine');
   if (lineNode) lineNode.textContent = line;
   el('coachSub').textContent = sub;
@@ -1721,30 +1722,118 @@ function speechUnlocked() {
   });
 }
 
-/** Opens Drive and starts it when the browser allows. Otherwise the whole screen is the tap. */
-export async function requestDriveAutostart() {
-  loadPracticeMode();
-  paintPracticeMode();
+// A mic request without a tap hangs on iOS, so the gate has to be on screen first.
+export const DRIVE_AUTOSTART_MS = 300;
+let autostartGeneration = 0;
+let autostartAbort = null;
+
+function micNeedsGesture(nav = globalThis.navigator) {
+  const ua = String(nav?.userAgent || '');
+  const platform = String(nav?.platform || '');
+  if (/iPhone|iPad|iPod/i.test(`${ua} ${platform}`)) return true;
+  return platform === 'MacIntel' && (Number(nav?.maxTouchPoints) || 0) > 1;
+}
+
+function coachIsOpen() {
+  const overlay = el('coachOverlay');
+  if (overlay && overlay.hidden === false) return true;
+  try {
+    return Boolean(session && !session.status().stopped);
+  } catch {
+    return false;
+  }
+}
+
+function hideTapGate() {
   const gate = el('coachTapStart');
-  const showGate = () => { if (gate) gate.hidden = false; };
-  const hideGate = () => { if (gate) gate.hidden = true; };
+  if (gate) gate.hidden = true;
+}
+
+function showTapGate() {
+  if (coachIsOpen()) {
+    hideTapGate();
+    return;
+  }
+  const gate = el('coachTapStart');
+  if (gate) gate.hidden = false;
+}
+
+function abortAutostart() {
+  autostartGeneration += 1;
+  try { autostartAbort?.abort(); } catch { /* the request already ended */ }
+  autostartAbort = null;
+}
+
+function stopMicTracks(stream) {
+  stream?.getTracks?.().forEach(track => {
+    try { track.stop(); } catch { /* already stopped */ }
+  });
+}
+
+/**
+ * Shows Tap to start immediately. iOS never asks for the microphone here.
+ * Other browsers may start within a third of a second; a late result is ignored
+ * once the coach is open or the user has tapped.
+ */
+export async function requestDriveAutostart() {
+  showTapGate();
+  try {
+    loadPracticeMode();
+    paintPracticeMode();
+  } catch { /* the gate is already visible */ }
   audioReleased = false;
-  let mic = null;
+  if (micNeedsGesture()) return;
+  const generation = autostartGeneration;
+  let timedOut = false;
+  let timer;
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      if (generation === autostartGeneration) abortAutostart();
+      showTapGate();
+      resolve('timeout');
+    }, DRIVE_AUTOSTART_MS);
+    timer.unref?.();
+  });
+  const live = () => generation === autostartGeneration && !timedOut && !coachIsOpen();
   try {
     const ctx = ensureContext();
-    if (!ctx) return showGate();
-    await ctx.resume().catch(() => {});
-    if (ctx.state !== 'running' || !navigator.mediaDevices?.getUserMedia) return showGate();
-    mic = await navigator.mediaDevices.getUserMedia({ audio: RAW_MIC });
-    if (!(await speechUnlocked()) || ctx.state !== 'running') {
-      mic.getTracks().forEach(track => track.stop());
-      return showGate();
+    if (!live()) return;
+    const resume = Promise.resolve(ctx.resume?.()).then(() => 'resumed', () => 'resumed');
+    const resumed = await Promise.race([resume, deadline]);
+    if (resumed === 'timeout' || !live()) return;
+    if (ctx.state !== 'running' || !navigator.mediaDevices?.getUserMedia) return;
+    const controller = typeof AbortController === 'function' ? new AbortController() : null;
+    autostartAbort = controller;
+    const request = navigator.mediaDevices.getUserMedia({
+      audio: RAW_MIC,
+      ...(controller ? { signal: controller.signal } : {})
+    });
+    request.then(stream => {
+      if (generation !== autostartGeneration || coachIsOpen()) stopMicTracks(stream);
+    }, () => {});
+    const opened = await Promise.race([
+      request.then(stream => ({ stream }), () => null),
+      deadline
+    ]);
+    if (opened === 'timeout' || !opened?.stream || !live()) {
+      if (opened?.stream) stopMicTracks(opened.stream);
+      return;
     }
-    hideGate();
-    startDrive(mic);
+    const speech = await Promise.race([
+      speechUnlocked().then(ok => (ok ? 'speech' : 'silent'), () => 'silent'),
+      deadline
+    ]);
+    if (speech !== 'speech' || ctx.state !== 'running' || !live()) {
+      stopMicTracks(opened.stream);
+      return;
+    }
+    clearTimeout(timer);
+    hideTapGate();
+    startDrive(opened.stream);
   } catch {
-    mic?.getTracks?.().forEach(track => track.stop());
-    showGate();
+    if (generation !== autostartGeneration || coachIsOpen()) return;
+    showTapGate();
   }
 }
 
@@ -1760,6 +1849,8 @@ export function mountDriveCoach(deps) {
   paintDriveVoice();
   paintPracticeMode();
   startDrive = alreadyOpen => {
+    abortAutostart();
+    hideTapGate();
     audioReleased = false;
     const resumed = Boolean(session && !session.status().stopped);
     ensureSession();
@@ -1784,6 +1875,7 @@ export function mountDriveCoach(deps) {
     const overlay = el('coachOverlay');
     if (overlay) {
       overlay.hidden = false;
+      hideTapGate();
       overlay.focus();
     }
     begin(ready, micPromise, { opening, spoken }).catch(error => {
@@ -1797,6 +1889,7 @@ export function mountDriveCoach(deps) {
   const tap = el('coachTapStart');
   if (tap && !tap.dataset?.bound) {
     tap.onclick = () => {
+      abortAutostart();
       tap.hidden = true;
       startDrive(null);
     };
