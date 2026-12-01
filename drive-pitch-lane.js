@@ -7,6 +7,17 @@ import { analyzePcm, estimatePitch, highpass, resampleLinear, SAMPLE_RATE } from
 export const PITCH_LANE_KEY = 'lilt-pitch-lane';
 export const ON_SEMITONES = 1.5;
 export const DRIFT_SEMITONES = 3;
+export const RESONANCE_F2_LO = 650;
+export const RESONANCE_F2_HI = 2700;
+
+/** Screen y for a live F2. High vowels sit toward the top. Missing F2 is not drawn. */
+export function resonanceLaneY(f2, top, height) {
+  if (!Number.isFinite(f2) || f2 <= 0 || !(height > 0)) return null;
+  const span = RESONANCE_F2_HI - RESONANCE_F2_LO;
+  const clamped = Math.max(RESONANCE_F2_LO, Math.min(RESONANCE_F2_HI, f2));
+  const frac = (clamped - RESONANCE_F2_LO) / span;
+  return top + height - frac * (height - 8) - 4;
+}
 
 export function readPitchLane(storage) {
   try {
@@ -152,10 +163,11 @@ export function readLiveHop(samples, sampleRate, previous = {}) {
   let heldFormant = true;
   if (previous.measureFormant !== false) {
     const pcm = sampleRate === SAMPLE_RATE ? filtered : resampleLinear(filtered, sampleRate, SAMPLE_RATE);
-    const summaryFrames = analyzePcm(pcm, SAMPLE_RATE, { octave: false }).frames;
+    const summaryFrames = analyzePcm(pcm, SAMPLE_RATE, { octave: false, formants: 'voiced' }).frames;
     const vowel = [...summaryFrames].reverse().find(frame => frame.vowel && Number.isFinite(frameF2(frame)));
-    if (vowel) {
-      f2 = frameF2(vowel);
+    const voicedFrame = vowel || [...summaryFrames].reverse().find(frame => frame.voiced && Number.isFinite(frameF2(frame)));
+    if (voicedFrame) {
+      f2 = frameF2(voicedFrame);
       heldFormant = false;
     }
     const weighted = [...summaryFrames].reverse().find(frame => frame.voiced && Number.isFinite(frame.h1h2));
@@ -203,8 +215,9 @@ export function createPitchLane(canvas, { floorHz = 160 } = {}) {
   const ring = [];
   let ringSamples = 0;
   const maxRing = 16000;
-  // 80 ms at 16 kHz. Shorter than that and the vowel has no formant frame. Never under 60 ms.
-  const formantHop = Math.round(SAMPLE_RATE * 0.08);
+  // 160 ms at 16 kHz. A formant frame is 1024 samples, so 80 ms is only one frame and
+  // real speech often fails it. Never under 60 ms.
+  const formantHop = Math.round(SAMPLE_RATE * 0.16);
 
   function stop() {
     enabled = false;
@@ -424,26 +437,15 @@ function drawResonanceLane(ctx, x, y, w, h, target, live) {
   const px = w / 4.5;
   const playhead = w * 0.28;
   const xAt = t => playhead + laneTime(t, { elapsed, clipOnset: onset }) * px;
-  const mid = y + h / 2;
-  const pxSemi = (h * 0.42) / DRIFT_SEMITONES;
-  ctx.strokeStyle = '#d7ece3';
-  ctx.lineWidth = Math.max(6, h * 0.08);
-  ctx.globalAlpha = 0.85;
-  ctx.beginPath();
-  ctx.moveTo(8, mid);
-  ctx.lineTo(w - 8, mid);
-  ctx.stroke();
-  ctx.globalAlpha = 1;
+  const yAt = f2 => resonanceLaneY(f2, y, h);
+  strokeSeries(ctx, resonance, point => xAt(point.t), point => yAt(point.f2), '#d7ece3', 2);
   ctx.fillStyle = '#c9c0b4';
   ctx.font = `${Math.min(13, Math.max(11, Math.round(Math.min(w, h * 4) * 0.028)))}px sans-serif`;
   ctx.fillText('dark', 8, y + h - 6);
   const bright = 'bright';
   ctx.fillText(bright, x + fittedLabelX(w, ctx.measureText(bright).width), y + 16);
   strokeLive(ctx, live, point => xAt(onset + point.t), point => {
-    const targetF2 = holdValue(resonance, onset + point.t, 'f2');
-    const norm = normalizeResonance(point.f2, targetF2);
-    if (norm == null) return mid;
-    return mid - Math.max(-h * 0.45, Math.min(h * 0.45, norm * pxSemi));
+    return resonanceLaneY(point.f2, y, h);
   }, point => {
     const targetF2 = holdValue(resonance, onset + point.t, 'f2');
     return deviationColor(resonanceDeviation(point.f2, targetF2, { h1h2: point.h1h2 }));
