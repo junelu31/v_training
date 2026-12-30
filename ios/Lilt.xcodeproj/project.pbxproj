@@ -1,0 +1,504 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 56;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		A10000000000000000000001 /* LiltApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* LiltApp.swift */; };
+		A10000000000000000000003 /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* RootView.swift */; };
+		A10000000000000000000005 /* SignInView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000006 /* SignInView.swift */; };
+		A10000000000000000000007 /* DriveView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000008 /* DriveView.swift */; };
+		A10000000000000000000009 /* FocusLanesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000A /* FocusLanesView.swift */; };
+		A1000000000000000000000B /* DriveRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000C /* DriveRuntime.swift */; };
+		A1000000000000000000000D /* DriveJS.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000000E /* DriveJS.swift */; };
+		A1000000000000000000000F /* LiltAPI.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000010 /* LiltAPI.swift */; };
+		A10000000000000000000011 /* AudioSessionController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000012 /* AudioSessionController.swift */; };
+		A10000000000000000000013 /* DriveAudioEngine.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000014 /* DriveAudioEngine.swift */; };
+		A10000000000000000000015 /* LiltIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* LiltIntents.swift */; };
+		A10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* Assets.xcassets */; };
+		A10000000000000000000019 /* drive-engine.js in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* drive-engine.js */; };
+		A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* AudioPlaybackFormat.swift */; };
+		A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AudioPlaybackFormatTests.swift */; };
+		A10000000000000000000035 /* aurora-8e9617b3.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* aurora-8e9617b3.mp3 */; };
+		A10000000000000000000037 /* bella-924d5fb0.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* bella-924d5fb0.mp3 */; };
+		A10000000000000000000045 /* PlaybackGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000046 /* PlaybackGate.swift */; };
+		A10000000000000000000047 /* PlaybackGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000048 /* PlaybackGateTests.swift */; };
+		A10000000000000000000049 /* DriveSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004A /* DriveSpeaker.swift */; };
+		A1000000000000000000004B /* DriveSpeakerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004C /* DriveSpeakerTests.swift */; };
+		A1000000000000000000004D /* DriveRecoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004E /* DriveRecoveryController.swift */; };
+		A1000000000000000000004F /* DriveRecoveryControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* DriveRecoveryControllerTests.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		A10000000000000000000002 /* LiltApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiltApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000004 /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		A10000000000000000000006 /* SignInView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SignInView.swift; sourceTree = "<group>"; };
+		A10000000000000000000008 /* DriveView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveView.swift; sourceTree = "<group>"; };
+		A1000000000000000000000A /* FocusLanesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FocusLanesView.swift; sourceTree = "<group>"; };
+		A1000000000000000000000C /* DriveRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveRuntime.swift; sourceTree = "<group>"; };
+		A1000000000000000000000E /* DriveJS.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveJS.swift; sourceTree = "<group>"; };
+		A10000000000000000000010 /* LiltAPI.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiltAPI.swift; sourceTree = "<group>"; };
+		A10000000000000000000012 /* AudioSessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioSessionController.swift; sourceTree = "<group>"; };
+		A10000000000000000000014 /* DriveAudioEngine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveAudioEngine.swift; sourceTree = "<group>"; };
+		A10000000000000000000016 /* LiltIntents.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiltIntents.swift; sourceTree = "<group>"; };
+		A10000000000000000000018 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		A1000000000000000000001A /* drive-engine.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "drive-engine.js"; sourceTree = "<group>"; };
+		A1000000000000000000001B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		A1000000000000000000001C /* Lilt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lilt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000032 /* AudioPlaybackFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackFormat.swift; sourceTree = "<group>"; };
+		A10000000000000000000034 /* AudioPlaybackFormatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackFormatTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* aurora-8e9617b3.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "aurora-8e9617b3.mp3"; sourceTree = "<group>"; };
+		A10000000000000000000038 /* bella-924d5fb0.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "bella-924d5fb0.mp3"; sourceTree = "<group>"; };
+		A10000000000000000000039 /* LiltTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiltTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000046 /* PlaybackGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackGate.swift; sourceTree = "<group>"; };
+		A10000000000000000000048 /* PlaybackGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackGateTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000004A /* DriveSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveSpeaker.swift; sourceTree = "<group>"; };
+		A1000000000000000000004C /* DriveSpeakerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveSpeakerTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000004E /* DriveRecoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveRecoveryController.swift; sourceTree = "<group>"; };
+		A10000000000000000000050 /* DriveRecoveryControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveRecoveryControllerTests.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		A1000000000000000000003A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000002B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000027;
+			remoteInfo = Lilt;
+		};
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		A1000000000000000000001D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000003B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		A1000000000000000000001E = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000001F /* Lilt */,
+				A1000000000000000000003C /* LiltTests */,
+				A10000000000000000000020 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		A10000000000000000000020 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000001C /* Lilt.app */,
+				A10000000000000000000039 /* LiltTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000001F /* Lilt */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000002 /* LiltApp.swift */,
+				A1000000000000000000001B /* Info.plist */,
+				A10000000000000000000018 /* Assets.xcassets */,
+				A10000000000000000000021 /* UI */,
+				A10000000000000000000022 /* Drive */,
+				A10000000000000000000023 /* Audio */,
+				A10000000000000000000024 /* Network */,
+				A10000000000000000000025 /* Intents */,
+				A10000000000000000000026 /* Resources */,
+			);
+			path = Lilt;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000021 /* UI */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000004 /* RootView.swift */,
+				A10000000000000000000006 /* SignInView.swift */,
+				A10000000000000000000008 /* DriveView.swift */,
+				A1000000000000000000000A /* FocusLanesView.swift */,
+			);
+			path = UI;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000022 /* Drive */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000000C /* DriveRuntime.swift */,
+				A1000000000000000000000E /* DriveJS.swift */,
+				A1000000000000000000004A /* DriveSpeaker.swift */,
+				A1000000000000000000004E /* DriveRecoveryController.swift */,
+			);
+			path = Drive;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000023 /* Audio */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000012 /* AudioSessionController.swift */,
+				A10000000000000000000014 /* DriveAudioEngine.swift */,
+				A10000000000000000000032 /* AudioPlaybackFormat.swift */,
+				A10000000000000000000046 /* PlaybackGate.swift */,
+			);
+			path = Audio;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000024 /* Network */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000010 /* LiltAPI.swift */,
+			);
+			path = Network;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000025 /* Intents */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000016 /* LiltIntents.swift */,
+			);
+			path = Intents;
+			sourceTree = "<group>";
+		};
+		A10000000000000000000026 /* Resources */ = {
+			isa = PBXGroup;
+			children = (
+				A1000000000000000000001A /* drive-engine.js */,
+			);
+			path = Resources;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000003C /* LiltTests */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000034 /* AudioPlaybackFormatTests.swift */,
+				A10000000000000000000048 /* PlaybackGateTests.swift */,
+				A1000000000000000000004C /* DriveSpeakerTests.swift */,
+				A10000000000000000000050 /* DriveRecoveryControllerTests.swift */,
+				A1000000000000000000003D /* Fixtures */,
+			);
+			path = LiltTests;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000003D /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000036 /* aurora-8e9617b3.mp3 */,
+				A10000000000000000000038 /* bella-924d5fb0.mp3 */,
+			);
+			path = Fixtures;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXTargetDependency section */
+		A1000000000000000000003E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000027 /* Lilt */;
+			targetProxy = A1000000000000000000003A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
+
+/* Begin PBXNativeTarget section */
+		A10000000000000000000027 /* Lilt */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000028 /* Build configuration list for PBXNativeTarget "Lilt" */;
+			buildPhases = (
+				A10000000000000000000029 /* Sources */,
+				A1000000000000000000001D /* Frameworks */,
+				A1000000000000000000002A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = Lilt;
+			productName = Lilt;
+			productReference = A1000000000000000000001C /* Lilt.app */;
+			productType = "com.apple.product-type.application";
+		};
+		A1000000000000000000003F /* LiltTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000040 /* Build configuration list for PBXNativeTarget "LiltTests" */;
+			buildPhases = (
+				A10000000000000000000041 /* Sources */,
+				A1000000000000000000003B /* Frameworks */,
+				A10000000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1000000000000000000003E /* PBXTargetDependency */,
+			);
+			name = LiltTests;
+			productName = LiltTests;
+			productReference = A10000000000000000000039 /* LiltTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		A1000000000000000000002B /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2700;
+				LastUpgradeCheck = 2700;
+				TargetAttributes = {
+					A10000000000000000000027 = {
+						CreatedOnToolsVersion = 27.0;
+					};
+					A1000000000000000000003F = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = A10000000000000000000027;
+					};
+				};
+			};
+			buildConfigurationList = A1000000000000000000002C /* Build configuration list for PBXProject "Lilt" */;
+			compatibilityVersion = "Xcode 14.0";
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = A1000000000000000000001E;
+			productRefGroup = A10000000000000000000020 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				A10000000000000000000027 /* Lilt */,
+				A1000000000000000000003F /* LiltTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A1000000000000000000002A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000017 /* Assets.xcassets in Resources */,
+				A10000000000000000000019 /* drive-engine.js in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		A10000000000000000000029 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000001 /* LiltApp.swift in Sources */,
+				A10000000000000000000003 /* RootView.swift in Sources */,
+				A10000000000000000000005 /* SignInView.swift in Sources */,
+				A10000000000000000000007 /* DriveView.swift in Sources */,
+				A10000000000000000000009 /* FocusLanesView.swift in Sources */,
+				A1000000000000000000000B /* DriveRuntime.swift in Sources */,
+				A1000000000000000000000D /* DriveJS.swift in Sources */,
+				A1000000000000000000000F /* LiltAPI.swift in Sources */,
+				A10000000000000000000011 /* AudioSessionController.swift in Sources */,
+				A10000000000000000000013 /* DriveAudioEngine.swift in Sources */,
+				A10000000000000000000015 /* LiltIntents.swift in Sources */,
+				A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */,
+				A10000000000000000000045 /* PlaybackGate.swift in Sources */,
+				A10000000000000000000049 /* DriveSpeaker.swift in Sources */,
+				A1000000000000000000004D /* DriveRecoveryController.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000041 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */,
+				A10000000000000000000047 /* PlaybackGateTests.swift in Sources */,
+				A1000000000000000000004B /* DriveSpeakerTests.swift in Sources */,
+				A1000000000000000000004F /* DriveRecoveryControllerTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10000000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000035 /* aurora-8e9617b3.mp3 in Resources */,
+				A10000000000000000000037 /* bella-924d5fb0.mp3 in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		A1000000000000000000002D /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				GCC_DYNAMIC_NO_PIC = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		A1000000000000000000002E /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 5.0;
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
+		A1000000000000000000002F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Lilt/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Debug;
+		};
+		A10000000000000000000030 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Lilt/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+			};
+			name = Release;
+		};
+		A10000000000000000000043 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lilt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lilt";
+			};
+			name = Debug;
+		};
+		A10000000000000000000044 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lilt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lilt";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		A10000000000000000000028 /* Build configuration list for PBXNativeTarget "Lilt" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1000000000000000000002F /* Debug */,
+				A10000000000000000000030 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A1000000000000000000002C /* Build configuration list for PBXProject "Lilt" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A1000000000000000000002D /* Debug */,
+				A1000000000000000000002E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000040 /* Build configuration list for PBXNativeTarget "LiltTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000043 /* Debug */,
+				A10000000000000000000044 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = A1000000000000000000002B /* Project object */;
+}
