@@ -6,13 +6,14 @@ final class DriveAudioEngine {
 
     private let engine = AVAudioEngine()
     private let player = AVAudioPlayerNode()
+    private let playback = PlaybackGate()
+    private let converterLock = NSLock()
     private var converter: AVAudioConverter?
     private var running = false
     private var playerAttached = false
     private var recovering = false
     private var configurationObserver: NSObjectProtocol?
     private let targetRate: Double = 16000
-    private var playContinuation: CheckedContinuation<Bool, Never>?
     private(set) var captureFormat: AVAudioFormat?
 
     func start() throws {
@@ -29,8 +30,7 @@ final class DriveAudioEngine {
     }
 
     func stop() {
-        finishPlay(false)
-        player.stop()
+        haltPlayback()
         removeCapture()
         if engine.isRunning { engine.stop() }
         if playerAttached {
@@ -42,14 +42,15 @@ final class DriveAudioEngine {
             NotificationCenter.default.removeObserver(configurationObserver)
             self.configurationObserver = nil
         }
-        converter = nil
+        setConverter(nil)
         captureFormat = nil
+        captureWanted = false
         running = false
         recovering = false
     }
 
     func pause() {
-        finishPlay(false)
+        haltPlayback()
         player.pause()
         if engine.isRunning { engine.pause() }
     }
@@ -64,12 +65,15 @@ final class DriveAudioEngine {
         if recovering { return }
         recovering = true
         defer { recovering = false }
-        finishPlay(false)
-        player.stop()
+        let shouldRestart = running || playerAttached
+        haltPlayback()
         removeCapture()
         if engine.isRunning { engine.stop() }
+        guard shouldRestart else { return }
         try connectPlayer()
-        try installCapture()
+        if captureWanted {
+            try installCapture()
+        }
         observeConfigurationChanges()
         engine.prepare()
         try engine.start()
@@ -110,6 +114,8 @@ final class DriveAudioEngine {
         return (samples, format.sampleRate)
     }
 
+    private var captureWanted = false
+
     private func connectPlayer() throws {
         if !playerAttached {
             engine.attach(player)
@@ -120,6 +126,7 @@ final class DriveAudioEngine {
     }
 
     private func installCapture() throws {
+        captureWanted = true
         let input = engine.inputNode
         var inputFormat = input.inputFormat(forBus: 0)
         if inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0 {
@@ -129,7 +136,7 @@ final class DriveAudioEngine {
             throw NSError(domain: "Lilt", code: 1, userInfo: [NSLocalizedDescriptionKey: "The microphone is not available."])
         }
         let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: 1, interleaved: false)!
-        converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        setConverter(AVAudioConverter(from: inputFormat, to: outputFormat))
         captureFormat = inputFormat
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
@@ -139,7 +146,19 @@ final class DriveAudioEngine {
 
     private func removeCapture() {
         engine.inputNode.removeTap(onBus: 0)
-        converter = nil
+        setConverter(nil)
+    }
+
+    private func setConverter(_ next: AVAudioConverter?) {
+        converterLock.lock()
+        converter = next
+        converterLock.unlock()
+    }
+
+    private func currentConverter() -> AVAudioConverter? {
+        converterLock.lock()
+        defer { converterLock.unlock() }
+        return converter
     }
 
     private func observeConfigurationChanges() {
@@ -154,27 +173,27 @@ final class DriveAudioEngine {
         }
     }
 
+    private func haltPlayback() {
+        playback.cancel()
+        if playerAttached {
+            player.stop()
+        }
+    }
+
     private func play(buffer: AVAudioPCMBuffer) async -> Bool {
         guard AudioPlaybackFormat.matches(buffer.format, AudioPlaybackFormat.player) else { return false }
         return await withCheckedContinuation { continuation in
             DispatchQueue.main.async {
-                self.finishPlay(false)
-                self.playContinuation = continuation
+                let token = self.playback.begin(continuation)
                 if !self.engine.isRunning {
                     try? self.engine.start()
                 }
                 self.player.play()
                 self.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                    self?.finishPlay(true)
+                    self?.playback.finish(token: token, completed: true)
                 }
             }
         }
-    }
-
-    private func finishPlay(_ completed: Bool) {
-        guard let continuation = playContinuation else { return }
-        playContinuation = nil
-        continuation.resume(returning: completed)
     }
 
     private func applyGain(_ buffer: AVAudioPCMBuffer, gain: Float) {
@@ -188,7 +207,7 @@ final class DriveAudioEngine {
     }
 
     private func handle(buffer: AVAudioPCMBuffer, outputFormat: AVAudioFormat) {
-        guard let converter else { return }
+        guard let converter = currentConverter() else { return }
         let ratio = outputFormat.sampleRate / buffer.format.sampleRate
         let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
         guard let converted = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: capacity) else { return }

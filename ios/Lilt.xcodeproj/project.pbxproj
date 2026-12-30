@@ -24,6 +24,8 @@
 		A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AudioPlaybackFormatTests.swift */; };
 		A10000000000000000000035 /* aurora-8e9617b3.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* aurora-8e9617b3.mp3 */; };
 		A10000000000000000000037 /* bella-924d5fb0.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* bella-924d5fb0.mp3 */; };
+		A10000000000000000000045 /* PlaybackGate.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000046 /* PlaybackGate.swift */; };
+		A10000000000000000000047 /* PlaybackGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000048 /* PlaybackGateTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -47,6 +49,8 @@
 		A10000000000000000000036 /* aurora-8e9617b3.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "aurora-8e9617b3.mp3"; sourceTree = "<group>"; };
 		A10000000000000000000038 /* bella-924d5fb0.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "bella-924d5fb0.mp3"; sourceTree = "<group>"; };
 		A10000000000000000000039 /* LiltTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiltTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000046 /* PlaybackGate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackGate.swift; sourceTree = "<group>"; };
+		A10000000000000000000048 /* PlaybackGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackGateTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -137,6 +141,7 @@
 				A10000000000000000000012 /* AudioSessionController.swift */,
 				A10000000000000000000014 /* DriveAudioEngine.swift */,
 				A10000000000000000000032 /* AudioPlaybackFormat.swift */,
+				A10000000000000000000046 /* PlaybackGate.swift */,
 			);
 			path = Audio;
 			sourceTree = "<group>";
@@ -169,6 +174,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000034 /* AudioPlaybackFormatTests.swift */,
+				A10000000000000000000048 /* PlaybackGateTests.swift */,
 				A1000000000000000000003D /* Fixtures */,
 			);
 			path = LiltTests;
@@ -296,6 +302,7 @@
 				A10000000000000000000013 /* DriveAudioEngine.swift in Sources */,
 				A10000000000000000000015 /* LiltIntents.swift in Sources */,
 				A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */,
+				A10000000000000000000045 /* PlaybackGate.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -304,6 +311,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */,
+				A10000000000000000000047 /* PlaybackGateTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

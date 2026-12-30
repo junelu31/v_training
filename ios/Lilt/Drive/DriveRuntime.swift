@@ -140,6 +140,17 @@ final class DriveRuntime: ObservableObject {
         speechToken += 1
         judging = false
         js.setSpeaking(false)
+        defer {
+            started = false
+            running = false
+            stopLaneTimer()
+            audio.stop()
+            if release {
+                AudioSessionController.shared.releaseForMusic()
+                UIApplication.shared.isIdleTimerDisabled = false
+                status = "Practice ended. Music can play again."
+            }
+        }
         if started {
             let ended = js.endPractice()
             apply(ui: ended["ui"] as? [String: Any] ?? [:])
@@ -151,15 +162,6 @@ final class DriveRuntime: ObservableObject {
             }
             wrapNotes = wrapText(ended["wrap"] as? [String: Any])
             finished = true
-        }
-        started = false
-        running = false
-        stopLaneTimer()
-        audio.stop()
-        if release {
-            AudioSessionController.shared.releaseForMusic()
-            UIApplication.shared.isIdleTimerDisabled = false
-            status = "Practice ended. Music can play again."
         }
     }
 
@@ -254,10 +256,10 @@ final class DriveRuntime: ObservableObject {
             finished = true
             running = false
             started = false
+            stopLaneTimer()
             audio.stop()
             AudioSessionController.shared.releaseForMusic()
             UIApplication.shared.isIdleTimerDisabled = false
-            stopLaneTimer()
         } else if plan["checkpoint"] as? Bool ?? false {
             let checkpoint = js.checkpoint()
             if let entry = checkpoint["entry"] as? [String: Any] {
