@@ -39,6 +39,18 @@ final class PlaybackGate: @unchecked Sendable {
         continuation?.resume(returning: false)
     }
 
+    func isCurrent(_ token: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return token == generation && continuation != nil
+    }
+
+    var hasPendingPlayback: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return continuation != nil
+    }
+
     var currentGeneration: Int {
         lock.lock()
         defer { lock.unlock() }

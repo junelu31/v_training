@@ -73,4 +73,43 @@ final class PlaybackGateTests: XCTestCase {
         let completed = await play.value
         XCTAssertFalse(completed)
     }
+
+    func testStopBeforeQueuedPlayStartsDoesNotRestartOrHang() async {
+        let engine = DriveAudioEngine()
+        let samples = [Float](repeating: 0.03, count: 4_800)
+
+        // Keep the main-queue start block from running until stop() has cancelled the claim.
+        let releaseMain = DispatchSemaphore(value: 0)
+        if !Thread.isMainThread {
+            let mainHeld = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async {
+                mainHeld.signal()
+                releaseMain.wait()
+            }
+            XCTAssertEqual(mainHeld.wait(timeout: .now() + 1), .success)
+        }
+
+        let play = Task.detached { await engine.playPCM(samples, sampleRate: 48_000) }
+        let deadline = Date().addingTimeInterval(1)
+        while !engine.hasPendingPlayback && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.001)
+        }
+        XCTAssertTrue(engine.hasPendingPlayback, "play() should claim the generation before the start block runs")
+
+        engine.stop()
+        if !Thread.isMainThread {
+            releaseMain.signal()
+        }
+
+        let completed = await play.value
+        XCTAssertFalse(completed)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.hasPendingPlayback)
+
+        let settled = expectation(description: "late start block finished")
+        DispatchQueue.main.async { settled.fulfill() }
+        await fulfillment(of: [settled], timeout: 1)
+        XCTAssertFalse(engine.isRunning)
+        XCTAssertFalse(engine.hasPendingPlayback)
+    }
 }

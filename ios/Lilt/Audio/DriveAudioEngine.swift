@@ -15,6 +15,8 @@ final class DriveAudioEngine {
     private var configurationObserver: NSObjectProtocol?
     private let targetRate: Double = 16000
     private(set) var captureFormat: AVAudioFormat?
+    var isRunning: Bool { running }
+    var hasPendingPlayback: Bool { playback.hasPendingPlayback }
 
     func start() throws {
         if running {
@@ -31,12 +33,18 @@ final class DriveAudioEngine {
 
     func stop() {
         haltPlayback()
-        removeCapture()
-        if engine.isRunning { engine.stop() }
-        if playerAttached {
-            engine.disconnectNodeOutput(player)
-            engine.detach(player)
-            playerAttached = false
+        // A play that has not started yet must not touch the engine after this.
+        running = false
+        recovering = false
+        captureWanted = false
+        if playerAttached || engine.isRunning {
+            removeCapture()
+            if engine.isRunning { engine.stop() }
+            if playerAttached {
+                engine.disconnectNodeOutput(player)
+                engine.detach(player)
+                playerAttached = false
+            }
         }
         if let configurationObserver {
             NotificationCenter.default.removeObserver(configurationObserver)
@@ -44,9 +52,6 @@ final class DriveAudioEngine {
         }
         setConverter(nil)
         captureFormat = nil
-        captureWanted = false
-        running = false
-        recovering = false
     }
 
     func pause() {
@@ -183,16 +188,25 @@ final class DriveAudioEngine {
     private func play(buffer: AVAudioPCMBuffer) async -> Bool {
         guard AudioPlaybackFormat.matches(buffer.format, AudioPlaybackFormat.player) else { return false }
         return await withCheckedContinuation { continuation in
+            // Claim the generation before the main-queue hop so stop/recover can
+            // cancel a play that has been requested but not started.
+            let token = playback.begin(continuation)
             DispatchQueue.main.async {
-                let token = self.playback.begin(continuation)
-                if !self.engine.isRunning {
-                    try? self.engine.start()
-                }
-                self.player.play()
-                self.player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                    self?.playback.finish(token: token, completed: true)
-                }
+                self.startClaimedPlay(token: token, buffer: buffer)
             }
+        }
+    }
+
+    private func startClaimedPlay(token: Int, buffer: AVAudioPCMBuffer) {
+        guard playback.isCurrent(token) else { return }
+        // A stopped or detached engine must not be restarted by a late block.
+        guard running, playerAttached, engine.isRunning else {
+            playback.finish(token: token, completed: false)
+            return
+        }
+        player.play()
+        player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.playback.finish(token: token, completed: true)
         }
     }
 
