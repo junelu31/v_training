@@ -403,7 +403,7 @@ final class DriveRuntime: ObservableObject {
         interrupted = false
         do {
             try AudioSessionController.shared.activateForDrive()
-            try audio.resume()
+            try audio.recover()
             js.resumeFromInterrupt()
             status = "Listening again."
         } catch {
@@ -415,7 +415,7 @@ final class DriveRuntime: ObservableObject {
         guard running, !interrupted else { return }
         do {
             try AudioSessionController.shared.activateForDrive()
-            try audio.resume()
+            try audio.recover()
         } catch {
             status = "The audio route changed. Trying to keep listening."
         }

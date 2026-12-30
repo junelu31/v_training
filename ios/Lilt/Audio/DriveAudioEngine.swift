@@ -9,31 +9,20 @@ final class DriveAudioEngine {
     private var converter: AVAudioConverter?
     private var running = false
     private var playerAttached = false
+    private var recovering = false
+    private var configurationObserver: NSObjectProtocol?
     private let targetRate: Double = 16000
     private var playContinuation: CheckedContinuation<Bool, Never>?
+    private(set) var captureFormat: AVAudioFormat?
 
     func start() throws {
-        if running { return }
-        let input = engine.inputNode
-        let inputFormat = input.inputFormat(forBus: 0)
-        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
-            throw NSError(domain: "Lilt", code: 1, userInfo: [NSLocalizedDescriptionKey: "The microphone is not available."])
+        if running {
+            try recover()
+            return
         }
-        if !playerAttached {
-            engine.attach(player)
-            playerAttached = true
-        }
-        let playFormat = AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1)!
-        engine.connect(player, to: engine.mainMixerNode, format: playFormat)
-        engine.mainMixerNode.outputVolume = 1
-
-        let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: 1, interleaved: false)!
-        converter = AVAudioConverter(from: inputFormat, to: outputFormat)
-
-        input.removeTap(onBus: 0)
-        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
-            self?.handle(buffer: buffer, outputFormat: outputFormat)
-        }
+        try connectPlayer()
+        try installCapture()
+        observeConfigurationChanges()
         engine.prepare()
         try engine.start()
         running = true
@@ -42,15 +31,21 @@ final class DriveAudioEngine {
     func stop() {
         finishPlay(false)
         player.stop()
-        engine.inputNode.removeTap(onBus: 0)
+        removeCapture()
         if engine.isRunning { engine.stop() }
         if playerAttached {
             engine.disconnectNodeOutput(player)
             engine.detach(player)
             playerAttached = false
         }
+        if let configurationObserver {
+            NotificationCenter.default.removeObserver(configurationObserver)
+            self.configurationObserver = nil
+        }
         converter = nil
+        captureFormat = nil
         running = false
+        recovering = false
     }
 
     func pause() {
@@ -60,19 +55,32 @@ final class DriveAudioEngine {
     }
 
     func resume() throws {
-        if !running {
-            try start()
-            return
-        }
-        if !engine.isRunning { try engine.start() }
+        try recover()
+    }
+
+    /// Rebuilds the microphone tap and converter from the current input format
+    /// and restarts the engine. The audio session stays active.
+    func recover() throws {
+        if recovering { return }
+        recovering = true
+        defer { recovering = false }
+        finishPlay(false)
+        player.stop()
+        removeCapture()
+        if engine.isRunning { engine.stop() }
+        try connectPlayer()
+        try installCapture()
+        observeConfigurationChanges()
+        engine.prepare()
+        try engine.start()
+        running = true
     }
 
     func playFile(_ url: URL, gain: Float) async -> Bool {
-        guard let file = try? AVAudioFile(forReading: url) else { return false }
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(file.length)) else { return false }
-        do { try file.read(into: buffer) } catch { return false }
+        guard let buffer = AudioPlaybackFormat.read(url) else { return false }
         applyGain(buffer, gain: gain)
-        return await play(buffer: buffer)
+        guard let playable = AudioPlaybackFormat.convert(buffer) else { return false }
+        return await play(buffer: playable)
     }
 
     func playPCM(_ samples: [Float], sampleRate: Double, gain: Float = 1) async -> Bool {
@@ -82,14 +90,13 @@ final class DriveAudioEngine {
         if let channel = buffer.floatChannelData?[0] {
             for index in 0..<samples.count { channel[index] = samples[index] * gain }
         }
-        return await play(buffer: buffer)
+        guard let playable = AudioPlaybackFormat.convert(buffer) else { return false }
+        return await play(buffer: playable)
     }
 
     func decodeMono(_ url: URL) -> (samples: [Float], sampleRate: Double)? {
-        guard let file = try? AVAudioFile(forReading: url) else { return nil }
-        let format = file.processingFormat
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(file.length)) else { return nil }
-        do { try file.read(into: buffer) } catch { return nil }
+        guard let buffer = AudioPlaybackFormat.read(url) else { return nil }
+        let format = buffer.format
         let frames = Int(buffer.frameLength)
         var samples = [Float](repeating: 0, count: frames)
         if let channels = buffer.floatChannelData {
@@ -103,8 +110,53 @@ final class DriveAudioEngine {
         return (samples, format.sampleRate)
     }
 
+    private func connectPlayer() throws {
+        if !playerAttached {
+            engine.attach(player)
+            playerAttached = true
+        }
+        engine.connect(player, to: engine.mainMixerNode, format: AudioPlaybackFormat.player)
+        engine.mainMixerNode.outputVolume = 1
+    }
+
+    private func installCapture() throws {
+        let input = engine.inputNode
+        var inputFormat = input.inputFormat(forBus: 0)
+        if inputFormat.sampleRate <= 0 || inputFormat.channelCount == 0 {
+            inputFormat = input.outputFormat(forBus: 0)
+        }
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw NSError(domain: "Lilt", code: 1, userInfo: [NSLocalizedDescriptionKey: "The microphone is not available."])
+        }
+        let outputFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: targetRate, channels: 1, interleaved: false)!
+        converter = AVAudioConverter(from: inputFormat, to: outputFormat)
+        captureFormat = inputFormat
+        input.removeTap(onBus: 0)
+        input.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { [weak self] buffer, _ in
+            self?.handle(buffer: buffer, outputFormat: outputFormat)
+        }
+    }
+
+    private func removeCapture() {
+        engine.inputNode.removeTap(onBus: 0)
+        converter = nil
+    }
+
+    private func observeConfigurationChanges() {
+        guard configurationObserver == nil else { return }
+        configurationObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: engine,
+            queue: .main
+        ) { [weak self] _ in
+            guard let self, self.running, !self.recovering else { return }
+            try? self.recover()
+        }
+    }
+
     private func play(buffer: AVAudioPCMBuffer) async -> Bool {
-        await withCheckedContinuation { continuation in
+        guard AudioPlaybackFormat.matches(buffer.format, AudioPlaybackFormat.player) else { return false }
+        return await withCheckedContinuation { continuation in
             DispatchQueue.main.async {
                 self.finishPlay(false)
                 self.playContinuation = continuation

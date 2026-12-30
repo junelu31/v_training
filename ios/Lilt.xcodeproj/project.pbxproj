@@ -20,6 +20,10 @@
 		A10000000000000000000015 /* LiltIntents.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000016 /* LiltIntents.swift */; };
 		A10000000000000000000017 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000018 /* Assets.xcassets */; };
 		A10000000000000000000019 /* drive-engine.js in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000001A /* drive-engine.js */; };
+		A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* AudioPlaybackFormat.swift */; };
+		A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AudioPlaybackFormatTests.swift */; };
+		A10000000000000000000035 /* aurora-8e9617b3.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* aurora-8e9617b3.mp3 */; };
+		A10000000000000000000037 /* bella-924d5fb0.mp3 in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* bella-924d5fb0.mp3 */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,10 +42,32 @@
 		A1000000000000000000001A /* drive-engine.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = "drive-engine.js"; sourceTree = "<group>"; };
 		A1000000000000000000001B /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000000000000000000001C /* Lilt.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Lilt.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000032 /* AudioPlaybackFormat.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackFormat.swift; sourceTree = "<group>"; };
+		A10000000000000000000034 /* AudioPlaybackFormatTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlaybackFormatTests.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* aurora-8e9617b3.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "aurora-8e9617b3.mp3"; sourceTree = "<group>"; };
+		A10000000000000000000038 /* bella-924d5fb0.mp3 */ = {isa = PBXFileReference; lastKnownFileType = audio.mp3; path = "bella-924d5fb0.mp3"; sourceTree = "<group>"; };
+		A10000000000000000000039 /* LiltTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = LiltTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
+
+/* Begin PBXContainerItemProxy section */
+		A1000000000000000000003A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = A1000000000000000000002B /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = A10000000000000000000027;
+			remoteInfo = Lilt;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFrameworksBuildPhase section */
 		A1000000000000000000001D /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A1000000000000000000003B /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -55,6 +81,7 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000001F /* Lilt */,
+				A1000000000000000000003C /* LiltTests */,
 				A10000000000000000000020 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -63,6 +90,7 @@
 			isa = PBXGroup;
 			children = (
 				A1000000000000000000001C /* Lilt.app */,
+				A10000000000000000000039 /* LiltTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -108,6 +136,7 @@
 			children = (
 				A10000000000000000000012 /* AudioSessionController.swift */,
 				A10000000000000000000014 /* DriveAudioEngine.swift */,
+				A10000000000000000000032 /* AudioPlaybackFormat.swift */,
 			);
 			path = Audio;
 			sourceTree = "<group>";
@@ -136,7 +165,33 @@
 			path = Resources;
 			sourceTree = "<group>";
 		};
+		A1000000000000000000003C /* LiltTests */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000034 /* AudioPlaybackFormatTests.swift */,
+				A1000000000000000000003D /* Fixtures */,
+			);
+			path = LiltTests;
+			sourceTree = "<group>";
+		};
+		A1000000000000000000003D /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000036 /* aurora-8e9617b3.mp3 */,
+				A10000000000000000000038 /* bella-924d5fb0.mp3 */,
+			);
+			path = Fixtures;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
+
+/* Begin PBXTargetDependency section */
+		A1000000000000000000003E /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = A10000000000000000000027 /* Lilt */;
+			targetProxy = A1000000000000000000003A /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin PBXNativeTarget section */
 		A10000000000000000000027 /* Lilt */ = {
@@ -156,6 +211,24 @@
 			productReference = A1000000000000000000001C /* Lilt.app */;
 			productType = "com.apple.product-type.application";
 		};
+		A1000000000000000000003F /* LiltTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A10000000000000000000040 /* Build configuration list for PBXNativeTarget "LiltTests" */;
+			buildPhases = (
+				A10000000000000000000041 /* Sources */,
+				A1000000000000000000003B /* Frameworks */,
+				A10000000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				A1000000000000000000003E /* PBXTargetDependency */,
+			);
+			name = LiltTests;
+			productName = LiltTests;
+			productReference = A10000000000000000000039 /* LiltTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -168,6 +241,10 @@
 				TargetAttributes = {
 					A10000000000000000000027 = {
 						CreatedOnToolsVersion = 27.0;
+					};
+					A1000000000000000000003F = {
+						CreatedOnToolsVersion = 27.0;
+						TestTargetID = A10000000000000000000027;
 					};
 				};
 			};
@@ -185,6 +262,7 @@
 			projectRoot = "";
 			targets = (
 				A10000000000000000000027 /* Lilt */,
+				A1000000000000000000003F /* LiltTests */,
 			);
 		};
 /* End PBXProject section */
@@ -217,10 +295,31 @@
 				A10000000000000000000011 /* AudioSessionController.swift in Sources */,
 				A10000000000000000000013 /* DriveAudioEngine.swift in Sources */,
 				A10000000000000000000015 /* LiltIntents.swift in Sources */,
+				A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000041 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXResourcesBuildPhase section */
+		A10000000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000035 /* aurora-8e9617b3.mp3 in Resources */,
+				A10000000000000000000037 /* bella-924d5fb0.mp3 in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
 		A1000000000000000000002D /* Debug */ = {
@@ -307,6 +406,44 @@
 			};
 			name = Release;
 		};
+		A10000000000000000000043 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lilt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lilt";
+			};
+			name = Debug;
+		};
+		A10000000000000000000044 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				DEVELOPMENT_TEAM = "";
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = dev.lilt.iphone.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Lilt.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Lilt";
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -324,6 +461,15 @@
 			buildConfigurations = (
 				A1000000000000000000002D /* Debug */,
 				A1000000000000000000002E /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		A10000000000000000000040 /* Build configuration list for PBXNativeTarget "LiltTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				A10000000000000000000043 /* Debug */,
+				A10000000000000000000044 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
