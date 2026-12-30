@@ -10,18 +10,18 @@ final class PlaybackGateTests: XCTestCase {
         finished.assertForOverFulfill = true
 
         let play = Task {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<ClipResult, Never>) in
                 _ = gate.begin(continuation)
                 started.fulfill()
             }
         }
         await fulfillment(of: [started], timeout: 1)
         let token = gate.currentGeneration
-        gate.cancel()
-        gate.finish(token: token, completed: true)
-        gate.cancel()
+        gate.cancel(.stopped)
+        gate.finish(token: token, result: .played)
+        gate.cancel(.stopped)
         let completed = await play.value
-        XCTAssertFalse(completed)
+        XCTAssertEqual(completed, .stopped)
         finished.fulfill()
         await fulfillment(of: [finished], timeout: 1)
     }
@@ -30,7 +30,7 @@ final class PlaybackGateTests: XCTestCase {
         let gate = PlaybackGate()
         let started = expectation(description: "play started")
         let play = Task {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<ClipResult, Never>) in
                 _ = gate.begin(continuation)
                 started.fulfill()
             }
@@ -39,8 +39,8 @@ final class PlaybackGateTests: XCTestCase {
         let token = gate.currentGeneration
         await withTaskGroup(of: Void.self) { group in
             for _ in 0..<20 {
-                group.addTask { gate.finish(token: token, completed: true) }
-                group.addTask { gate.cancel() }
+                group.addTask { gate.finish(token: token, result: .played) }
+                group.addTask { gate.cancel(.interrupted) }
             }
         }
         _ = await play.value
@@ -61,17 +61,17 @@ final class PlaybackGateTests: XCTestCase {
         let gate = PlaybackGate()
         let started = expectation(description: "playback pending")
         let play = Task {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            await withCheckedContinuation { (continuation: CheckedContinuation<ClipResult, Never>) in
                 _ = gate.begin(continuation)
                 started.fulfill()
             }
         }
         await fulfillment(of: [started], timeout: 1)
         let token = gate.currentGeneration
-        gate.cancel()
-        gate.finish(token: token, completed: true)
+        gate.cancel(.interrupted)
+        gate.finish(token: token, result: .played)
         let completed = await play.value
-        XCTAssertFalse(completed)
+        XCTAssertEqual(completed, .interrupted)
     }
 
     func testStopBeforeQueuedPlayStartsDoesNotRestartOrHang() async {
@@ -102,7 +102,7 @@ final class PlaybackGateTests: XCTestCase {
         }
 
         let completed = await play.value
-        XCTAssertFalse(completed)
+        XCTAssertEqual(completed, .stopped)
         XCTAssertFalse(engine.isRunning)
         XCTAssertFalse(engine.hasPendingPlayback)
 

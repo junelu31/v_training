@@ -31,6 +31,7 @@ final class DriveRuntime: ObservableObject {
 
     private let js = DriveJS()
     private let audio = DriveAudioEngine()
+    private let speaker = DriveSpeaker()
     private var stateVersion = 0
     private var account: [String: Any] = [:]
     private var started = false
@@ -58,6 +59,9 @@ final class DriveRuntime: ObservableObject {
         }
         AudioSessionController.shared.onRouteChanged = { [weak self] in
             Task { await self?.handleRouteChange() }
+        }
+        speaker.playLine = { [weak self] text, coach in
+            await self?.playSpeechLine(text, coach: coach) ?? .stopped
         }
     }
 
@@ -140,6 +144,7 @@ final class DriveRuntime: ObservableObject {
         speechToken += 1
         judging = false
         js.setSpeaking(false)
+        speaker.stop()
         defer {
             started = false
             running = false
@@ -275,14 +280,21 @@ final class DriveRuntime: ObservableObject {
         defer {
             if token == speechToken { js.setSpeaking(false) }
         }
+        await speaker.speak(text, coach: coach)
+        if token == speechToken {
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+    }
+
+    private func playSpeechLine(_ text: String, coach: Bool) async -> ClipResult {
         if js.wantsBreath(text) {
             let breath = js.breathClip(sampleRate: 48000)
-            _ = await audio.playPCM(breath, sampleRate: 48000, gain: 0.7)
+            let breathResult = await audio.playPCM(breath, sampleRate: 48000, gain: 0.7)
+            if breathResult == .interrupted || breathResult == .stopped { return breathResult }
         }
         let parts = js.speechPlan(text, coach: coach)
         var playedAny = false
         for part in parts {
-            guard token == speechToken else { return }
             if let path = part["path"] as? String, !path.isEmpty {
                 do {
                     let url = try await LiltAPI.shared.downloadClip(path: path)
@@ -292,39 +304,43 @@ final class DriveRuntime: ObservableObject {
                     }
                     let gain = Float(part["gain"] as? Double ?? 1)
                     let played = await audio.playFile(url, gain: gain)
-                    playedAny = playedAny || played
+                    if played == .interrupted || played == .stopped { return played }
+                    playedAny = playedAny || played == .played
                     continue
                 } catch {
                     if coach {
-                        await playAuroraStandIn()
-                        return
+                        return await playAuroraStandIn()
                     }
                 }
             }
             if let fallback = part["text"] as? String ?? part["clip"] as? String {
                 if coach {
-                    await playAuroraStandIn()
+                    return await playAuroraStandIn()
                 } else if let data = try? await LiltAPI.shared.cloudSpeech(fallback) {
                     let temp = FileManager.default.temporaryDirectory.appendingPathComponent("lilt-say.mp3")
                     try? data.write(to: temp)
-                    _ = await audio.playFile(temp, gain: 1)
+                    let played = await audio.playFile(temp, gain: 1)
+                    if played == .interrupted || played == .stopped { return played }
+                    playedAny = playedAny || played == .played
                 } else {
                     await speakDevice(fallback.replacingOccurrences(of: "~", with: ""))
+                    playedAny = true
                 }
             }
         }
         if !playedAny && coach {
-            await playAuroraStandIn()
+            return await playAuroraStandIn()
         }
-        try? await Task.sleep(nanoseconds: 250_000_000)
+        return playedAny ? .played : .failed
     }
 
-    private func playAuroraStandIn() async {
+    private func playAuroraStandIn() async -> ClipResult {
         for path in js.auroraStandIns() {
-            if let url = try? await LiltAPI.shared.downloadClip(path: path), await audio.playFile(url, gain: 1) {
-                return
-            }
+            guard let url = try? await LiltAPI.shared.downloadClip(path: path) else { continue }
+            let played = await audio.playFile(url, gain: 1)
+            if played == .played || played == .interrupted || played == .stopped { return played }
         }
+        return .failed
     }
 
     private func speakDevice(_ text: String) async {
@@ -395,6 +411,7 @@ final class DriveRuntime: ObservableObject {
     private func handleInterruptionBegan() {
         guard running else { return }
         interrupted = true
+        speaker.markInterrupted()
         js.pauseFromInterrupt()
         audio.pause()
         status = "Paused for a call or Siri."
@@ -407,6 +424,7 @@ final class DriveRuntime: ObservableObject {
             try AudioSessionController.shared.activateForDrive()
             try audio.recover()
             js.resumeFromInterrupt()
+            speaker.markReady()
             status = "Listening again."
         } catch {
             status = "Audio did not resume. Open Lilt to continue."
@@ -416,9 +434,12 @@ final class DriveRuntime: ObservableObject {
     private func handleRouteChange() async {
         guard running, !interrupted else { return }
         do {
+            speaker.markInterrupted()
             try AudioSessionController.shared.activateForDrive()
             try audio.recover()
+            speaker.markReady()
         } catch {
+            speaker.markReady()
             status = "The audio route changed. Trying to keep listening."
         }
     }

@@ -32,7 +32,7 @@ final class DriveAudioEngine {
     }
 
     func stop() {
-        haltPlayback()
+        haltPlayback(.stopped)
         // A play that has not started yet must not touch the engine after this.
         running = false
         recovering = false
@@ -55,7 +55,7 @@ final class DriveAudioEngine {
     }
 
     func pause() {
-        haltPlayback()
+        haltPlayback(.interrupted)
         player.pause()
         if engine.isRunning { engine.pause() }
     }
@@ -71,7 +71,7 @@ final class DriveAudioEngine {
         recovering = true
         defer { recovering = false }
         let shouldRestart = running || playerAttached
-        haltPlayback()
+        haltPlayback(.interrupted)
         removeCapture()
         if engine.isRunning { engine.stop() }
         guard shouldRestart else { return }
@@ -85,21 +85,21 @@ final class DriveAudioEngine {
         running = true
     }
 
-    func playFile(_ url: URL, gain: Float) async -> Bool {
-        guard let buffer = AudioPlaybackFormat.read(url) else { return false }
+    func playFile(_ url: URL, gain: Float) async -> ClipResult {
+        guard let buffer = AudioPlaybackFormat.read(url) else { return .failed }
         applyGain(buffer, gain: gain)
-        guard let playable = AudioPlaybackFormat.convert(buffer) else { return false }
+        guard let playable = AudioPlaybackFormat.convert(buffer) else { return .failed }
         return await play(buffer: playable)
     }
 
-    func playPCM(_ samples: [Float], sampleRate: Double, gain: Float = 1) async -> Bool {
+    func playPCM(_ samples: [Float], sampleRate: Double, gain: Float = 1) async -> ClipResult {
         guard let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return false }
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return .failed }
         buffer.frameLength = AVAudioFrameCount(samples.count)
         if let channel = buffer.floatChannelData?[0] {
             for index in 0..<samples.count { channel[index] = samples[index] * gain }
         }
-        guard let playable = AudioPlaybackFormat.convert(buffer) else { return false }
+        guard let playable = AudioPlaybackFormat.convert(buffer) else { return .failed }
         return await play(buffer: playable)
     }
 
@@ -178,15 +178,15 @@ final class DriveAudioEngine {
         }
     }
 
-    private func haltPlayback() {
-        playback.cancel()
+    private func haltPlayback(_ result: ClipResult) {
+        playback.cancel(result)
         if playerAttached {
             player.stop()
         }
     }
 
-    private func play(buffer: AVAudioPCMBuffer) async -> Bool {
-        guard AudioPlaybackFormat.matches(buffer.format, AudioPlaybackFormat.player) else { return false }
+    private func play(buffer: AVAudioPCMBuffer) async -> ClipResult {
+        guard AudioPlaybackFormat.matches(buffer.format, AudioPlaybackFormat.player) else { return .failed }
         return await withCheckedContinuation { continuation in
             // Claim the generation before the main-queue hop so stop/recover can
             // cancel a play that has been requested but not started.
@@ -201,12 +201,12 @@ final class DriveAudioEngine {
         guard playback.isCurrent(token) else { return }
         // A stopped or detached engine must not be restarted by a late block.
         guard running, playerAttached, engine.isRunning else {
-            playback.finish(token: token, completed: false)
+            playback.finish(token: token, result: running ? .interrupted : .stopped)
             return
         }
         player.play()
         player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-            self?.playback.finish(token: token, completed: true)
+            self?.playback.finish(token: token, result: .played)
         }
     }
 
