@@ -32,15 +32,16 @@ final class DriveRuntime: ObservableObject {
     private let js = DriveJS()
     private let audio = DriveAudioEngine()
     private let speaker = DriveSpeaker()
+    private let recovery: DriveRecoveryController
     private var stateVersion = 0
     private var account: [String: Any] = [:]
     private var started = false
     private var judging = false
     private var speechToken = 0
-    private var interrupted = false
     private var laneTimer: Timer?
 
     private init() {
+        recovery = DriveRecoveryController(speaker: speaker)
         js.setTurnHandler { [weak self] in
             Task { @MainActor in
                 await self?.handleTurn()
@@ -69,11 +70,17 @@ final class DriveRuntime: ObservableObject {
         speaker.onSpeechError = { [weak self] message in
             self?.status = message
         }
-        audio.onConfigurationRecovered = { [weak self] in
-            self?.speaker.markReady(engineRunning: self?.audio.isRunning == true)
-        }
-        audio.onConfigurationRecoverFailed = { [weak self] in
-            Task { await self?.retryEngineOnce(reason: "Audio did not resume. Open Lilt to continue.") }
+        recovery.activateSession = { try AudioSessionController.shared.activateForDrive() }
+        recovery.startEngine = { [weak self] in try self?.audio.start() }
+        recovery.recoverEngine = { [weak self] in try self?.audio.recover() }
+        recovery.pauseEngine = { [weak self] in self?.audio.pause() }
+        recovery.engineIsRunning = { [weak self] in self?.audio.isRunning == true }
+        recovery.pauseJS = { [weak self] in self?.js.pauseFromInterrupt() }
+        recovery.resumeJS = { [weak self] in self?.js.resumeFromInterrupt() }
+        recovery.onStatus = { [weak self] message in self?.status = message }
+        audio.restartAllowed = { [weak self] in self?.recovery.allowsEngineRestart ?? false }
+        audio.onConfigurationChanged = { [weak self] in
+            Task { await self?.handleConfigurationChange() }
         }
     }
 
@@ -122,7 +129,7 @@ final class DriveRuntime: ObservableObject {
     }
 
     func startPractice() async {
-        guard signedIn else { return }
+        guard signedIn, !recovery.interrupted else { return }
         micDenied = false
         let allowed = await requestMic()
         guard allowed else {
@@ -139,6 +146,7 @@ final class DriveRuntime: ObservableObject {
             return
         }
         speaker.beginSession()
+        recovery.sessionStarted()
         UIApplication.shared.isIdleTimerDisabled = true
         let startedSession = js.start()
         apply(ui: startedSession["ui"] as? [String: Any] ?? js.ui())
@@ -157,6 +165,7 @@ final class DriveRuntime: ObservableObject {
         speechToken += 1
         judging = false
         js.setSpeaking(false)
+        recovery.clearForStop()
         speaker.stop()
         defer {
             started = false
@@ -237,7 +246,7 @@ final class DriveRuntime: ObservableObject {
     }
 
     private func ingest(_ samples: [Float], rate: Double) {
-        guard running, !paused, !interrupted else { return }
+        guard running, !paused, !recovery.interrupted else { return }
         let rms = js.pushSamples(samples, sampleRate: rate)
         let db = 20 * log10(rms + 1e-9)
         level = max(0, min(1, (db + 50) / 40))
@@ -274,6 +283,8 @@ final class DriveRuntime: ObservableObject {
             finished = true
             running = false
             started = false
+            recovery.clearForStop()
+            speaker.stop()
             stopLaneTimer()
             audio.stop()
             AudioSessionController.shared.releaseForMusic()
@@ -422,57 +433,19 @@ final class DriveRuntime: ObservableObject {
     }
 
     private func handleInterruptionBegan() {
-        guard running else { return }
-        interrupted = true
-        speaker.markInterrupted(.interruption)
-        js.pauseFromInterrupt()
-        audio.pause()
-        status = "Paused for a call or Siri."
+        recovery.interruptionBegan(sessionRunning: running)
     }
 
     private func handleInterruptionEnded() async {
-        guard started else { return }
-        interrupted = false
-        let recovered = await recoverEngine()
-        if recovered {
-            js.resumeFromInterrupt()
-            status = "Listening again."
-        }
+        await recovery.interruptionEnded()
     }
 
     private func handleRouteChange() async {
-        guard running, !interrupted else { return }
-        speaker.markInterrupted(.routeRestart)
-        _ = await recoverEngine()
+        await recovery.handleRouteOrConfigurationChange(sessionRunning: running)
     }
 
-    @discardableResult
-    private func recoverEngine() async -> Bool {
-        do {
-            try AudioSessionController.shared.activateForDrive()
-            try audio.recover()
-            if audio.isRunning {
-                speaker.markReady(engineRunning: true)
-                return true
-            }
-        } catch { /* try one fresh start below */ }
-        return await retryEngineOnce(reason: "Audio did not resume. Open Lilt to continue.")
-    }
-
-    @discardableResult
-    private func retryEngineOnce(reason: String) async -> Bool {
-        do {
-            try AudioSessionController.shared.activateForDrive()
-            try audio.start()
-            if audio.isRunning {
-                speaker.markReady(engineRunning: true)
-                status = "Listening again."
-                return true
-            }
-        } catch { /* surface the failure below */ }
-        speaker.markRecoveryFailed()
-        status = reason
-        return false
+    private func handleConfigurationChange() async {
+        await recovery.handleRouteOrConfigurationChange(sessionRunning: running)
     }
 
     private func startLaneTimer() {

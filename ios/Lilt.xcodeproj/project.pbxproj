@@ -28,6 +28,8 @@
 		A10000000000000000000047 /* PlaybackGateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000048 /* PlaybackGateTests.swift */; };
 		A10000000000000000000049 /* DriveSpeaker.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004A /* DriveSpeaker.swift */; };
 		A1000000000000000000004B /* DriveSpeakerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004C /* DriveSpeakerTests.swift */; };
+		A1000000000000000000004D /* DriveRecoveryController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000004E /* DriveRecoveryController.swift */; };
+		A1000000000000000000004F /* DriveRecoveryControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000050 /* DriveRecoveryControllerTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +57,8 @@
 		A10000000000000000000048 /* PlaybackGateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaybackGateTests.swift; sourceTree = "<group>"; };
 		A1000000000000000000004A /* DriveSpeaker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveSpeaker.swift; sourceTree = "<group>"; };
 		A1000000000000000000004C /* DriveSpeakerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveSpeakerTests.swift; sourceTree = "<group>"; };
+		A1000000000000000000004E /* DriveRecoveryController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveRecoveryController.swift; sourceTree = "<group>"; };
+		A10000000000000000000050 /* DriveRecoveryControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DriveRecoveryControllerTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXContainerItemProxy section */
@@ -136,6 +140,7 @@
 				A1000000000000000000000C /* DriveRuntime.swift */,
 				A1000000000000000000000E /* DriveJS.swift */,
 				A1000000000000000000004A /* DriveSpeaker.swift */,
+				A1000000000000000000004E /* DriveRecoveryController.swift */,
 			);
 			path = Drive;
 			sourceTree = "<group>";
@@ -181,6 +186,7 @@
 				A10000000000000000000034 /* AudioPlaybackFormatTests.swift */,
 				A10000000000000000000048 /* PlaybackGateTests.swift */,
 				A1000000000000000000004C /* DriveSpeakerTests.swift */,
+				A10000000000000000000050 /* DriveRecoveryControllerTests.swift */,
 				A1000000000000000000003D /* Fixtures */,
 			);
 			path = LiltTests;
@@ -310,6 +316,7 @@
 				A10000000000000000000031 /* AudioPlaybackFormat.swift in Sources */,
 				A10000000000000000000045 /* PlaybackGate.swift in Sources */,
 				A10000000000000000000049 /* DriveSpeaker.swift in Sources */,
+				A1000000000000000000004D /* DriveRecoveryController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -320,6 +327,7 @@
 				A10000000000000000000033 /* AudioPlaybackFormatTests.swift in Sources */,
 				A10000000000000000000047 /* PlaybackGateTests.swift in Sources */,
 				A1000000000000000000004B /* DriveSpeakerTests.swift in Sources */,
+				A1000000000000000000004F /* DriveRecoveryControllerTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

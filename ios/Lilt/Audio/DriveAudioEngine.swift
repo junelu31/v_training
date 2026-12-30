@@ -17,10 +17,13 @@ final class DriveAudioEngine {
     private(set) var captureFormat: AVAudioFormat?
     var isRunning: Bool { running && engine.isRunning }
     var hasPendingPlayback: Bool { playback.hasPendingPlayback }
-    var onConfigurationRecovered: (() -> Void)?
-    var onConfigurationRecoverFailed: (() -> Void)?
+    var onConfigurationChanged: (() -> Void)?
+    var restartAllowed: () -> Bool = { true }
 
     func start() throws {
+        guard restartAllowed() else {
+            throw NSError(domain: "Lilt", code: 2, userInfo: [NSLocalizedDescriptionKey: "Audio is paused for a call or Siri."])
+        }
         if running {
             try recover()
             return
@@ -69,6 +72,9 @@ final class DriveAudioEngine {
     /// Rebuilds the microphone tap and converter from the current input format
     /// and restarts the engine. The audio session stays active.
     func recover() throws {
+        guard restartAllowed() else {
+            throw NSError(domain: "Lilt", code: 2, userInfo: [NSLocalizedDescriptionKey: "Audio is paused for a call or Siri."])
+        }
         if recovering { return }
         recovering = true
         defer { recovering = false }
@@ -183,16 +189,9 @@ final class DriveAudioEngine {
         ) { [weak self] _ in
             guard let self, !self.recovering else { return }
             guard self.running || self.playerAttached else { return }
-            do {
-                try self.recover()
-                if self.isRunning {
-                    self.onConfigurationRecovered?()
-                } else {
-                    self.onConfigurationRecoverFailed?()
-                }
-            } catch {
-                self.onConfigurationRecoverFailed?()
-            }
+            // The recovery controller decides whether a restart is allowed.
+            // During a call this only records that a rebuild is needed.
+            self.onConfigurationChanged?()
         }
     }
 
