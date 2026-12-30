@@ -53,7 +53,7 @@ final class DriveSpeakerTests: XCTestCase {
 
         let speak = Task { await speaker.speak("Lift the end of the word the way I do.", coach: true) }
         await player.waitUntilStarted()
-        speaker.markInterrupted()
+        speaker.markInterrupted(.interruption)
         player.finish(.interrupted)
         speaker.markRecoveryFailed()
         await speak.value
@@ -79,6 +79,82 @@ final class DriveSpeakerTests: XCTestCase {
         await speaker.speak("Who is arriving?", coach: false)
 
         XCTAssertLessThanOrEqual(starts, 1)
+        XCTAssertEqual(speaker.completedLines, [])
+    }
+
+    func testLongCallStillReplaysOnceAfterReady() async {
+        let speaker = DriveSpeaker()
+        speaker.recoveryTimeout = 0.05
+        let player = FakeLinePlayer()
+        speaker.playLine = { text, _ in await player.play(text) }
+
+        let speak = Task { await speaker.speak("Who is arriving?", coach: false) }
+        await player.waitUntilStarted()
+        speaker.markInterrupted(.interruption)
+        player.finish(.interrupted)
+        // Longer than the old 2 s recovery timeout. A call must still replay.
+        try? await Task.sleep(nanoseconds: 2_100_000_000)
+        XCTAssertEqual(speaker.completedLines, [])
+        player.allowImmediatePlayback()
+        speaker.markReady(engineRunning: true)
+        await speak.value
+
+        XCTAssertEqual(player.starts, ["Who is arriving?", "Who is arriving?"])
+        XCTAssertEqual(speaker.completedLines, ["Who is arriving?"])
+    }
+
+    func testStopDuringLongInterruptionWaitCancelsCleanly() async {
+        let speaker = DriveSpeaker()
+        let player = FakeLinePlayer()
+        speaker.playLine = { text, _ in await player.play(text) }
+
+        let speak = Task { await speaker.speak("Who is arriving?", coach: false) }
+        await player.waitUntilStarted()
+        speaker.markInterrupted(.interruption)
+        player.finish(.interrupted)
+        try? await Task.sleep(nanoseconds: 50_000_000)
+        speaker.stop()
+        await speak.value
+
+        XCTAssertEqual(player.starts, ["Who is arriving?"])
+        XCTAssertEqual(speaker.completedLines, [])
+    }
+
+    func testRouteRestartTimeoutFiresWithoutHanging() async {
+        let speaker = DriveSpeaker()
+        speaker.recoveryTimeout = 0.05
+        speaker.sleep = { _ in }
+        let player = FakeLinePlayer()
+        var errors: [String] = []
+        speaker.playLine = { text, _ in await player.play(text) }
+        speaker.onSpeechError = { errors.append($0) }
+
+        let speak = Task { await speaker.speak("Who is arriving?", coach: false) }
+        await player.waitUntilStarted()
+        speaker.markInterrupted(.routeRestart)
+        player.finish(.interrupted)
+        await speak.value
+
+        XCTAssertEqual(player.starts, ["Who is arriving?"])
+        XCTAssertEqual(speaker.completedLines, [])
+        XCTAssertEqual(errors, ["Audio did not resume. Open Lilt to continue."])
+    }
+
+    func testLateReadyAfterRouteTimeoutDoesNotHang() async {
+        let speaker = DriveSpeaker()
+        speaker.recoveryTimeout = 0.05
+        let player = FakeLinePlayer()
+        speaker.playLine = { text, _ in await player.play(text) }
+        speaker.onSpeechError = { _ in }
+
+        let speak = Task { await speaker.speak("Who is arriving?", coach: false) }
+        await player.waitUntilStarted()
+        speaker.markInterrupted(.routeRestart)
+        player.finish(.interrupted)
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        speaker.markReady(engineRunning: true)
+        await speak.value
+
         XCTAssertEqual(speaker.completedLines, [])
     }
 
@@ -111,7 +187,7 @@ final class DriveSpeakerTests: XCTestCase {
         let speak = Task { await speaker.speak(line, coach: coach) }
         await player.waitUntilStarted()
 
-        speaker.markInterrupted()
+        speaker.markInterrupted(interrupt == .call ? .interruption : .routeRestart)
         player.finish(.interrupted)
         if interrupt == .call {
             // Interruption end is what makes the speaker ready again.

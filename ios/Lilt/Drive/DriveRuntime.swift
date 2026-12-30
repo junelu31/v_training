@@ -424,7 +424,7 @@ final class DriveRuntime: ObservableObject {
     private func handleInterruptionBegan() {
         guard running else { return }
         interrupted = true
-        speaker.markInterrupted()
+        speaker.markInterrupted(.interruption)
         js.pauseFromInterrupt()
         audio.pause()
         status = "Paused for a call or Siri."
@@ -442,7 +442,7 @@ final class DriveRuntime: ObservableObject {
 
     private func handleRouteChange() async {
         guard running, !interrupted else { return }
-        speaker.markInterrupted()
+        speaker.markInterrupted(.routeRestart)
         _ = await recoverEngine()
     }
 
