@@ -63,6 +63,18 @@ final class DriveRuntime: ObservableObject {
         speaker.playLine = { [weak self] text, coach in
             await self?.playSpeechLine(text, coach: coach) ?? .stopped
         }
+        speaker.playStandIn = { [weak self] in
+            await self?.playAuroraStandIn() ?? .failed
+        }
+        speaker.onSpeechError = { [weak self] message in
+            self?.status = message
+        }
+        audio.onConfigurationRecovered = { [weak self] in
+            self?.speaker.markReady(engineRunning: self?.audio.isRunning == true)
+        }
+        audio.onConfigurationRecoverFailed = { [weak self] in
+            Task { await self?.retryEngineOnce(reason: "Audio did not resume. Open Lilt to continue.") }
+        }
     }
 
     func prepare() {
@@ -126,6 +138,7 @@ final class DriveRuntime: ObservableObject {
             status = error.localizedDescription
             return
         }
+        speaker.beginSession()
         UIApplication.shared.isIdleTimerDisabled = true
         let startedSession = js.start()
         apply(ui: startedSession["ui"] as? [String: Any] ?? js.ui())
@@ -420,28 +433,46 @@ final class DriveRuntime: ObservableObject {
     private func handleInterruptionEnded() async {
         guard started else { return }
         interrupted = false
-        do {
-            try AudioSessionController.shared.activateForDrive()
-            try audio.recover()
+        let recovered = await recoverEngine()
+        if recovered {
             js.resumeFromInterrupt()
-            speaker.markReady()
             status = "Listening again."
-        } catch {
-            status = "Audio did not resume. Open Lilt to continue."
         }
     }
 
     private func handleRouteChange() async {
         guard running, !interrupted else { return }
+        speaker.markInterrupted()
+        _ = await recoverEngine()
+    }
+
+    @discardableResult
+    private func recoverEngine() async -> Bool {
         do {
-            speaker.markInterrupted()
             try AudioSessionController.shared.activateForDrive()
             try audio.recover()
-            speaker.markReady()
-        } catch {
-            speaker.markReady()
-            status = "The audio route changed. Trying to keep listening."
-        }
+            if audio.isRunning {
+                speaker.markReady(engineRunning: true)
+                return true
+            }
+        } catch { /* try one fresh start below */ }
+        return await retryEngineOnce(reason: "Audio did not resume. Open Lilt to continue.")
+    }
+
+    @discardableResult
+    private func retryEngineOnce(reason: String) async -> Bool {
+        do {
+            try AudioSessionController.shared.activateForDrive()
+            try audio.start()
+            if audio.isRunning {
+                speaker.markReady(engineRunning: true)
+                status = "Listening again."
+                return true
+            }
+        } catch { /* surface the failure below */ }
+        speaker.markRecoveryFailed()
+        status = reason
+        return false
     }
 
     private func startLaneTimer() {

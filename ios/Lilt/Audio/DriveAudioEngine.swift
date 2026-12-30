@@ -15,8 +15,10 @@ final class DriveAudioEngine {
     private var configurationObserver: NSObjectProtocol?
     private let targetRate: Double = 16000
     private(set) var captureFormat: AVAudioFormat?
-    var isRunning: Bool { running }
+    var isRunning: Bool { running && engine.isRunning }
     var hasPendingPlayback: Bool { playback.hasPendingPlayback }
+    var onConfigurationRecovered: (() -> Void)?
+    var onConfigurationRecoverFailed: (() -> Void)?
 
     func start() throws {
         if running {
@@ -74,15 +76,21 @@ final class DriveAudioEngine {
         haltPlayback(.interrupted)
         removeCapture()
         if engine.isRunning { engine.stop() }
+        running = false
         guard shouldRestart else { return }
-        try connectPlayer()
-        if captureWanted {
-            try installCapture()
+        do {
+            try connectPlayer()
+            if captureWanted {
+                try installCapture()
+            }
+            observeConfigurationChanges()
+            engine.prepare()
+            try engine.start()
+            running = true
+        } catch {
+            running = false
+            throw error
         }
-        observeConfigurationChanges()
-        engine.prepare()
-        try engine.start()
-        running = true
     }
 
     func playFile(_ url: URL, gain: Float) async -> ClipResult {
@@ -173,8 +181,18 @@ final class DriveAudioEngine {
             object: engine,
             queue: .main
         ) { [weak self] _ in
-            guard let self, self.running, !self.recovering else { return }
-            try? self.recover()
+            guard let self, !self.recovering else { return }
+            guard self.running || self.playerAttached else { return }
+            do {
+                try self.recover()
+                if self.isRunning {
+                    self.onConfigurationRecovered?()
+                } else {
+                    self.onConfigurationRecoverFailed?()
+                }
+            } catch {
+                self.onConfigurationRecoverFailed?()
+            }
         }
     }
 

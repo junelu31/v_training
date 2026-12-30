@@ -30,6 +30,74 @@ final class DriveSpeakerTests: XCTestCase {
         XCTAssertEqual(speaker.completedLines, [])
     }
 
+    func testEndPracticeThenSecondStartSpeaksOpening() async {
+        await assertSecondStartSpeaksOpening()
+    }
+
+    func testStopLiltThenStartSpeaksOpening() async {
+        await assertSecondStartSpeaksOpening()
+    }
+
+    func testFailedCallRecoveryDoesNotHangOrLoop() async {
+        let speaker = DriveSpeaker()
+        speaker.recoveryTimeout = 0.15
+        let player = FakeLinePlayer()
+        var standIns = 0
+        var errors: [String] = []
+        speaker.playLine = { text, _ in await player.play(text) }
+        speaker.playStandIn = {
+            standIns += 1
+            return .failed
+        }
+        speaker.onSpeechError = { errors.append($0) }
+
+        let speak = Task { await speaker.speak("Lift the end of the word the way I do.", coach: true) }
+        await player.waitUntilStarted()
+        speaker.markInterrupted()
+        player.finish(.interrupted)
+        speaker.markRecoveryFailed()
+        await speak.value
+
+        XCTAssertEqual(player.starts.count, 1)
+        XCTAssertEqual(standIns, 1)
+        XCTAssertEqual(errors, ["Audio did not resume. Open Lilt to continue."])
+        XCTAssertEqual(speaker.completedLines, [])
+    }
+
+    func testFailedRouteRecoveryDoesNotLoop() async {
+        let speaker = DriveSpeaker()
+        speaker.recoveryTimeout = 0.15
+        speaker.maxInterruptedRetries = 2
+        var starts = 0
+        speaker.playLine = { _, _ in
+            starts += 1
+            return .interrupted
+        }
+        speaker.onSpeechError = { _ in }
+
+        speaker.markReady(engineRunning: false)
+        await speaker.speak("Who is arriving?", coach: false)
+
+        XCTAssertLessThanOrEqual(starts, 1)
+        XCTAssertEqual(speaker.completedLines, [])
+    }
+
+    private func assertSecondStartSpeaksOpening() async {
+        let speaker = DriveSpeaker()
+        let player = FakeLinePlayer()
+        player.allowImmediatePlayback()
+        speaker.playLine = { text, _ in await player.play(text) }
+
+        speaker.beginSession()
+        await speaker.speak("Who is arriving?", coach: false)
+        speaker.stop()
+        speaker.beginSession()
+        await speaker.speak("Who is arriving?", coach: false)
+
+        XCTAssertEqual(player.starts, ["Who is arriving?", "Who is arriving?"])
+        XCTAssertEqual(speaker.completedLines, ["Who is arriving?"])
+    }
+
     private enum InterruptKind {
         case routeChange
         case call
@@ -51,7 +119,7 @@ final class DriveSpeakerTests: XCTestCase {
             XCTAssertEqual(speaker.completedLines, [])
         }
         player.allowImmediatePlayback()
-        speaker.markReady()
+        speaker.markReady(engineRunning: true)
         await speak.value
 
         XCTAssertEqual(player.starts, [line, line])
