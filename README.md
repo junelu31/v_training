@@ -81,6 +81,10 @@ On an iPhone, add Lilt to the Home Screen. Starting Drive coach requests a scree
 
 Do not deploy from this branch unless June asks. `npm run deploy` publishes the Worker.
 
+## iPhone app
+
+A native Drive app for a free Apple ID Personal Team lives in `ios/`. Open `ios/Lilt.xcodeproj`. The beginner install steps are in `ios/README.md`. The website and Worker stay the same.
+
 ### Re-running the Drive coach checks
 
 `npm test` runs the harnesses that do not need June's recording. It passes `--expose-gc`, which the soak uses.
